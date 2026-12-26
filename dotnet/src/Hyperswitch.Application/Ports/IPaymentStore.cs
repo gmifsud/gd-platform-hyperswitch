@@ -25,4 +25,14 @@ public interface IPaymentStore
 
     /// <summary>Compare-and-set on the refund status.</summary>
     Task<bool> TryUpdateRefundAsync(RefundStatus expected, Refund next, CancellationToken cancellation);
+
+    /// <summary>Looks a payment up by what the processor knows about it. The attempt id wins, because it is known before the processor answers.</summary>
+    Task<string?> FindPaymentIdAsync(string merchantId, string connectorAccountId, string? attemptId, string? transactionId, CancellationToken cancellation);
+
+    Task<string?> FindRefundIdAsync(string merchantId, string connectorAccountId, string? refundId, string? connectorRefundId, CancellationToken cancellation);
+
+    /// <summary>Takes payments whose check is due, and schedules the next check for each. Later checks are further apart.</summary>
+    Task<IReadOnlyList<(string MerchantId, string PaymentId)>> ClaimDueChecksAsync(int limit, CancellationToken cancellation);
+
+    Task StopCheckingIfSettledAsync(string merchantId, string paymentId, CancellationToken cancellation);
 }

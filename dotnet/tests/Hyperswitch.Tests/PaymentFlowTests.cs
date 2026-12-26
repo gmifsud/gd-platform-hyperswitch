@@ -12,7 +12,7 @@ namespace Hyperswitch.Tests;
 /// Runs the services against a real PostgreSQL with the router's schema. The Redis lock is replaced by one that never blocks,
 /// which is what an expired lock amounts to, so only the database checks are left to keep money safe.
 /// </summary>
-public sealed class PaymentFlowTests : IAsyncLifetime
+public sealed partial class PaymentFlowTests : IAsyncLifetime
 {
     private const string DefaultDatabase = "Host=localhost;Username=db_user;Password=db_pass;Database=hyperswitch_db";
     private const int Rivals = 20;
@@ -24,12 +24,16 @@ public sealed class PaymentFlowTests : IAsyncLifetime
     private readonly OneConnector _directory = new();
     private readonly PaymentService _payments;
     private readonly RefundService _refunds;
+    private readonly WebhookService _webhooks;
+    private readonly ReconciliationService _reconciliation;
 
     public PaymentFlowTests()
     {
         var store = new PaymentStore(_database);
         _payments = new(store, _directory, _processor, new NoLock(), TimeProvider.System, NullLogger<PaymentService>.Instance);
         _refunds = new(store, _directory, _processor, new NoLock(), TimeProvider.System, NullLogger<RefundService>.Instance);
+        _webhooks = new(store, _directory, _processor, _payments, _refunds, NullLogger<WebhookService>.Instance);
+        _reconciliation = new(ChecksOfOneMerchant.Of(store, _merchant.MerchantId), _payments, _refunds, NullLogger<ReconciliationService>.Instance);
     }
 
     public Task InitializeAsync() => Task.CompletedTask;
@@ -202,6 +206,9 @@ public sealed class PaymentFlowTests : IAsyncLifetime
             return Account;
         }
 
+        public Task<ConnectorAccount> FindWebhookConnectorAsync(string merchantId, string connector, CancellationToken cancellation) =>
+            Task.FromResult(Account with { Id = connector });
+
         /// <summary>The services look up the connector between reading the payment and writing to it, so callers are held here.</summary>
         public void WaitFor(int callers)
         {
@@ -224,11 +231,21 @@ public sealed class PaymentFlowTests : IAsyncLifetime
         public ConcurrentDictionary<string, int> Calls { get; } = new();
         public bool Unreachable { get; set; }
         public Action? DuringCall { get; set; }
+        public Func<Task>? DuringAuthorize { get; set; }
+        public AttemptStatus SyncStatus { get; set; } = AttemptStatus.Charged;
+        public RefundStatus RefundSyncStatus { get; set; } = RefundStatus.Success;
+        public ProcessorEvent? Event { get; set; }
 
         public Task<string?> CreateCustomerAsync(ConnectorAccount account, string referenceId, CancellationToken cancellation) => Task.FromResult<string?>("cus_test");
 
-        public Task<PaymentOutcome> AuthorizeAsync(ConnectorAccount account, AuthorizeCommand command, CancellationToken cancellation) =>
-            Answer("authorize", new PaymentOutcome(command.CaptureMethod == CaptureMethod.Manual ? AttemptStatus.Authorized : AttemptStatus.Charged, "pi_test", null, null, 200));
+        public async Task<PaymentOutcome> AuthorizeAsync(ConnectorAccount account, AuthorizeCommand command, CancellationToken cancellation)
+        {
+            if (command.CaptureMethod == CaptureMethod.Automatic) _captured = command.Amount;
+            if (DuringAuthorize is not null) await DuringAuthorize();
+            return await Answer("authorize", new PaymentOutcome(command.CaptureMethod == CaptureMethod.Manual ? AttemptStatus.Authorized : AttemptStatus.Charged, "pi_test", null, null, 200));
+        }
+
+        public Task<ProcessorEvent> ReadEventAsync(ConnectorAccount account, WebhookDelivery delivery, CancellationToken cancellation) => Task.FromResult(Event!);
 
         public Task<PaymentOutcome> CaptureAsync(ConnectorAccount account, CaptureCommand command, CancellationToken cancellation)
         {
@@ -240,13 +257,13 @@ public sealed class PaymentFlowTests : IAsyncLifetime
             Answer("void", new PaymentOutcome(AttemptStatus.Voided, "pi_test", null, null, 200));
 
         public Task<PaymentOutcome> SyncAsync(ConnectorAccount account, SyncCommand command, CancellationToken cancellation) =>
-            Answer("sync", new PaymentOutcome(AttemptStatus.Charged, "pi_test", _captured, null, 200));
+            Answer("sync", new PaymentOutcome(SyncStatus, "pi_test", _captured, null, 200));
 
         public Task<RefundOutcome> RefundAsync(ConnectorAccount account, RefundCommand command, CancellationToken cancellation) =>
             Answer("refund", new RefundOutcome(RefundStatus.Success, "re_test", null, 200));
 
         public Task<RefundOutcome> SyncRefundAsync(ConnectorAccount account, RefundSyncCommand command, CancellationToken cancellation) =>
-            Answer("sync refund", new RefundOutcome(RefundStatus.Success, "re_test", null, 200));
+            Answer("sync refund", new RefundOutcome(RefundSyncStatus, "re_test", null, 200));
 
         private async Task<T> Answer<T>(string operation, T answer)
         {

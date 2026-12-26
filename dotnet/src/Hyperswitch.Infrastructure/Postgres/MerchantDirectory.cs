@@ -1,4 +1,5 @@
 using System.Text;
+using Hyperswitch.Application;
 using Hyperswitch.Application.Ports;
 using Hyperswitch.Infrastructure.Security;
 using Npgsql;
@@ -14,10 +15,13 @@ public sealed class MerchantDirectory(NpgsqlDataSource database, ApiKeyHasher ha
         """;
 
     private const string FindConnectors = """
-        select c.merchant_connector_id, c.connector_name, c.merchant_id, coalesce(c.test_mode, false), c.connector_account_details, k.key
+        select c.merchant_connector_id, c.connector_name, c.merchant_id, coalesce(c.test_mode, false), c.connector_account_details, k.key,
+            c.connector_webhook_details ->> 'merchant_secret'
         from merchant_connector_account c join merchant_key_store k using (merchant_id)
         where c.merchant_id = $1 and c.connector_type = 'payment_processor'
         """;
+
+    private const string MerchantExists = "select exists (select 1 from merchant_account where merchant_id = $1)";
 
     private const string EnabledForCards = """
          and c.profile_id = $2 and not coalesce(c.disabled, false)
@@ -44,6 +48,17 @@ public sealed class MerchantDirectory(NpgsqlDataSource database, ApiKeyHasher ha
     public async Task<ConnectorAccount?> FindConnectorAsync(string merchantId, string connectorAccountId, CancellationToken cancellation) =>
         (await QueryAsync(FindConnectors + " and c.merchant_connector_id = $2", merchantId, connectorAccountId, cancellation)).SingleOrDefault();
 
+    public async Task<ConnectorAccount> FindWebhookConnectorAsync(string merchantId, string connector, CancellationToken cancellation)
+    {
+        var accounts = await QueryAsync(FindConnectors + " and $2 in (c.merchant_connector_id, c.connector_name)", merchantId, connector, cancellation);
+        if (accounts.Count == 1) return accounts[0];
+        if (accounts.Count > 1) throw ApiException.NotSupported("A webhook address that names the processor, when the merchant has several accounts with it,");
+
+        await using var command = database.CreateCommand(MerchantExists);
+        command.Parameters.Add(new() { Value = merchantId });
+        throw await command.ExecuteScalarAsync(cancellation) is true ? ApiException.ConnectorAccountNotFound() : ApiException.Unauthorized();
+    }
+
     private async Task<IReadOnlyList<ConnectorAccount>> QueryAsync(string sql, string merchantId, string second, CancellationToken cancellation)
     {
         await using var command = database.CreateCommand(sql);
@@ -55,7 +70,7 @@ public sealed class MerchantDirectory(NpgsqlDataSource database, ApiKeyHasher ha
         while (await reader.ReadAsync(cancellation))
         {
             var credentials = Decrypt(reader.GetFieldValue<byte[]>(4), reader.GetFieldValue<byte[]>(5));
-            accounts.Add(new ConnectorAccount(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetBoolean(3), credentials));
+            accounts.Add(new ConnectorAccount(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetBoolean(3), credentials, reader.IsDBNull(6) ? null : reader.GetString(6)));
         }
         return accounts;
     }

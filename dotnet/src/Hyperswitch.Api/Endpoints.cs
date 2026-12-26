@@ -50,14 +50,32 @@ public static class Endpoints
         }));
     }
 
-    /// <summary>Authenticates the merchant, runs the request and turns every error into the router's error format.</summary>
-    private static RequestDelegate Handle(Func<HttpContext, Merchant, Task<Action<Utf8JsonWriter>>> run) => async context =>
+    /// <summary>Called by processors, which prove who they are with a signature instead of an API key.</summary>
+    public static void MapWebhooks(this IEndpointRouteBuilder app) =>
+        app.MapPost("/webhooks/{merchant}/{connector}", Guard(async context =>
+        {
+            var headers = context.Request.Headers.ToDictionary(header => header.Key, header => header.Value.ToString());
+            using var body = new MemoryStream();
+            await ReadAsync(() => context.Request.Body.CopyToAsync(body, context.RequestAborted));
+
+            var route = context.Request.RouteValues;
+            await Services<WebhookService>(context).HandleAsync((string)route["merchant"]!, (string)route["connector"]!, new WebhookDelivery(headers, body.ToArray()), context.RequestAborted);
+        }));
+
+    /// <summary>Authenticates the merchant and writes the result.</summary>
+    private static RequestDelegate Handle(Func<HttpContext, Merchant, Task<Action<Utf8JsonWriter>>> run) => Guard(async context =>
+    {
+        var apiKey = context.Request.Headers["api-key"].ToString().Trim();
+        var merchant = apiKey.Length == 0 ? null : await Services<IMerchantDirectory>(context).FindByApiKeyAsync(apiKey, context.RequestAborted);
+        await WriteAsync(context, 200, await run(context, merchant ?? throw ApiException.Unauthorized()));
+    });
+
+    /// <summary>Turns every error into the router's error format.</summary>
+    private static RequestDelegate Guard(Func<HttpContext, Task> run) => async context =>
     {
         try
         {
-            var apiKey = context.Request.Headers["api-key"].ToString().Trim();
-            var merchant = apiKey.Length == 0 ? null : await Services<IMerchantDirectory>(context).FindByApiKeyAsync(apiKey, context.RequestAborted);
-            await WriteAsync(context, 200, await run(context, merchant ?? throw ApiException.Unauthorized()));
+            await run(context);
         }
         catch (ApiException error)
         {
@@ -75,12 +93,22 @@ public static class Endpoints
     {
         try
         {
-            return await JsonSerializer.DeserializeAsync(context.Request.Body, type, context.RequestAborted) ?? throw ApiException.InvalidJson("expected an object");
+            T? body = null;
+            await ReadAsync(async () => body = await JsonSerializer.DeserializeAsync(context.Request.Body, type, context.RequestAborted));
+            return body ?? throw ApiException.InvalidJson("expected an object");
         }
         catch (JsonException exception)
         {
             // The parser's message can quote the body, which can hold a card number, so only the place is reported.
             throw ApiException.InvalidJson($"invalid value at {exception.Path ?? "$"}");
+        }
+    }
+
+    private static async Task ReadAsync(Func<Task> read)
+    {
+        try
+        {
+            await read();
         }
         catch (BadHttpRequestException exception)
         {

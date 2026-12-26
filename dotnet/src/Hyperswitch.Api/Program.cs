@@ -34,12 +34,16 @@ builder.Services
     .AddSingleton<IPaymentLock, RedisPaymentLock>()
     .AddSingleton<IConnectorGateway>(new ConnectorServiceGateway(channel.CreateCallInvoker(), options))
     .AddSingleton<PaymentService>()
-    .AddSingleton<RefundService>();
+    .AddSingleton<RefundService>()
+    .AddSingleton<WebhookService>()
+    .AddSingleton<ReconciliationService>()
+    .AddHostedService<ReconciliationWorker>();
 
 var app = builder.Build();
 app.MapGet("/health", () => "health is good");
 app.MapPayments();
 app.MapRefunds();
+app.MapWebhooks();
 app.Run();
 
 // Read by hand, because the configuration binder needs either reflection, which Native AOT lacks, or optional properties.
