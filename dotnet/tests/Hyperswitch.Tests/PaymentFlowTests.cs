@@ -21,15 +21,15 @@ public sealed class PaymentFlowTests : IAsyncLifetime
         NpgsqlDataSource.Create(Environment.GetEnvironmentVariable("HYPERSWITCH_TEST_DATABASE") ?? DefaultDatabase);
     private readonly Merchant _merchant = new(Identifiers.New("test"), "org_test", "postgres_only", "pro_test", "pk_test");
     private readonly FakeProcessor _processor = new();
+    private readonly OneConnector _directory = new();
     private readonly PaymentService _payments;
     private readonly RefundService _refunds;
 
     public PaymentFlowTests()
     {
         var store = new PaymentStore(_database);
-        var directory = new OneConnector();
-        _payments = new(store, directory, _processor, new NoLock(), TimeProvider.System, NullLogger<PaymentService>.Instance);
-        _refunds = new(store, directory, _processor, new NoLock(), TimeProvider.System, NullLogger<RefundService>.Instance);
+        _payments = new(store, _directory, _processor, new NoLock(), TimeProvider.System, NullLogger<PaymentService>.Instance);
+        _refunds = new(store, _directory, _processor, new NoLock(), TimeProvider.System, NullLogger<RefundService>.Instance);
     }
 
     public Task InitializeAsync() => Task.CompletedTask;
@@ -67,11 +67,11 @@ public sealed class PaymentFlowTests : IAsyncLifetime
     public async Task Capture_and_cancel_cannot_both_happen()
     {
         var payment = await _payments.CreateAsync(_merchant, Request(CaptureMethod.Manual), default);
-        var results = await Task.WhenAll(
-            Race(() => _payments.CaptureAsync(_merchant, payment.PaymentId, null, default)),
-            Race(() => _payments.CancelAsync(_merchant, payment.PaymentId, null, default)));
+        var results = await Race(
+            () => _payments.CaptureAsync(_merchant, payment.PaymentId, null, default),
+            () => _payments.CancelAsync(_merchant, payment.PaymentId, null, default));
         Assert.Equal(1, _processor.Calls.GetValueOrDefault("capture") + _processor.Calls.GetValueOrDefault("void"));
-        Assert.Single(results.SelectMany(result => result), succeeded => succeeded);
+        Assert.Single(results, succeeded => succeeded);
     }
 
     [Fact]
@@ -156,25 +156,25 @@ public sealed class PaymentFlowTests : IAsyncLifetime
     private static CreatePayment Request(CaptureMethod capture = CaptureMethod.Automatic, bool confirm = true) =>
         new(null, 1000, "USD", capture, null, null, null, null, confirm ? Confirmation : null);
 
-    /// <summary>Releases all callers together. Each result says whether that call succeeded.</summary>
-    private static async Task<bool[]> Race(Func<Task> call)
+    /// <summary>
+    /// Runs the calls together, and holds each one after it has read the payment until all of them have read it.
+    /// Every caller then acts on the same, soon outdated, state. Each result says whether that call succeeded.
+    /// </summary>
+    private async Task<bool[]> Race(params Func<Task>[] calls)
     {
-        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var calls = Enumerable.Range(0, Rivals).Select(async _ =>
+        _directory.WaitFor(Rivals);
+        return await Task.WhenAll(Enumerable.Range(0, Rivals).Select(async index =>
         {
-            await start.Task;
             try
             {
-                await call();
+                await calls[index % calls.Length]();
                 return true;
             }
             catch (ApiException)
             {
                 return false;
             }
-        }).ToArray();
-        start.SetResult();
-        return await Task.WhenAll(calls);
+        }));
     }
 
     private sealed class NoLock : IPaymentLock, IAsyncDisposable
@@ -186,12 +186,34 @@ public sealed class PaymentFlowTests : IAsyncLifetime
     private sealed class OneConnector : IMerchantDirectory
     {
         private static readonly ConnectorAccount Account = new("mca_test", "stripe", "merchant", true, "{}");
+        private int _missing;
+        private TaskCompletionSource _allHere = new();
 
         public Task<Merchant?> FindByApiKeyAsync(string apiKey, CancellationToken cancellation) => throw new NotSupportedException();
-        public Task<IReadOnlyList<ConnectorAccount>> ListCardConnectorsAsync(string merchantId, string profileId, CancellationToken cancellation) =>
-            Task.FromResult<IReadOnlyList<ConnectorAccount>>([Account]);
-        public Task<ConnectorAccount?> FindConnectorAsync(string merchantId, string connectorAccountId, CancellationToken cancellation) =>
-            Task.FromResult<ConnectorAccount?>(Account);
+        public async Task<IReadOnlyList<ConnectorAccount>> ListCardConnectorsAsync(string merchantId, string profileId, CancellationToken cancellation)
+        {
+            await ArriveAsync();
+            return [Account];
+        }
+
+        public async Task<ConnectorAccount?> FindConnectorAsync(string merchantId, string connectorAccountId, CancellationToken cancellation)
+        {
+            await ArriveAsync();
+            return Account;
+        }
+
+        /// <summary>The services look up the connector between reading the payment and writing to it, so callers are held here.</summary>
+        public void WaitFor(int callers)
+        {
+            _missing = callers;
+            _allHere = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
+        private Task ArriveAsync()
+        {
+            if (Interlocked.Decrement(ref _missing) <= 0) _allHere.TrySetResult();
+            return _allHere.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        }
     }
 
     /// <summary>Approves everything, and counts what it was asked to do.</summary>

@@ -3,7 +3,7 @@ namespace Hyperswitch.Infrastructure;
 /// <summary>Settings that must match the Rust router's configuration, so that both can read the same data.</summary>
 public sealed class RouterOptions
 {
-    public const string Section = "Router";
+    public const string DefaultTenant = "public";
 
     public required string Database { get; init; }
     public required string Redis { get; init; }
@@ -18,7 +18,7 @@ public sealed class RouterOptions
     /// <summary>Hex. Rust: api_keys.hash_key.</summary>
     public required string ApiKeyHashKey { get; init; }
 
-    public string TenantId { get; init; } = "public";
+    public string TenantId { get; init; } = DefaultTenant;
     public string RedisKeyPrefix { get; init; } = "";
     public TimeSpan ConnectorTimeout { get; init; } = TimeSpan.FromSeconds(35);
 

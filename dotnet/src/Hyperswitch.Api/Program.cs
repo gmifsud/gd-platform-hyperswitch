@@ -15,7 +15,7 @@ const long MaxRequestBody = 32 * 1024;
 var builder = WebApplication.CreateSlimBuilder(args);
 builder.WebHost.ConfigureKestrel(server => server.Limits.MaxRequestBodySize = MaxRequestBody);
 
-var options = builder.Configuration.GetRequiredSection(RouterOptions.Section).Get<RouterOptions>()!;
+var options = ReadOptions(builder.Configuration.GetRequiredSection("Router"));
 var redis = await ConnectionMultiplexer.ConnectAsync(options.Redis);
 var channel = GrpcChannel.ForAddress(options.ConnectorService, new GrpcChannelOptions
 {
@@ -41,5 +41,22 @@ app.MapGet("/health", () => "health is good");
 app.MapPayments();
 app.MapRefunds();
 app.Run();
+
+// Read by hand, because the configuration binder needs either reflection, which Native AOT lacks, or optional properties.
+static RouterOptions ReadOptions(IConfiguration section)
+{
+    string Required(string name) => section[name] ?? throw new InvalidOperationException($"The setting Router:{name} is missing");
+    return new RouterOptions
+    {
+        Database = Required(nameof(RouterOptions.Database)),
+        Redis = Required(nameof(RouterOptions.Redis)),
+        ConnectorService = new Uri(Required(nameof(RouterOptions.ConnectorService))),
+        PublicUrl = new Uri(Required(nameof(RouterOptions.PublicUrl))),
+        MasterEncryptionKey = Required(nameof(RouterOptions.MasterEncryptionKey)),
+        ApiKeyHashKey = Required(nameof(RouterOptions.ApiKeyHashKey)),
+        TenantId = section[nameof(RouterOptions.TenantId)] ?? RouterOptions.DefaultTenant,
+        RedisKeyPrefix = section[nameof(RouterOptions.RedisKeyPrefix)] ?? "",
+    };
+}
 
 public partial class Program;

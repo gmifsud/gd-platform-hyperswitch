@@ -96,7 +96,8 @@ can outlive it. So each status write is also a compare-and-set on the previous s
 recorded before the processor call while the intent row is locked, so refund totals cannot be overspent.
 
 **Unknown outcomes.** If the processor call times out, the result is unknown, not failed. The payment
-stays `processing` and is resolved by `force_sync`. It is never retried automatically.
+stays `processing` and is never retried automatically. A capture or void is then settled by `force_sync`.
+An authorisation that timed out cannot be, see section 10.
 
 **Ownership.** Payments created by .NET are recorded in `dotnet.payment_ownership`. .NET refuses to
 change a payment that it does not own.
@@ -127,7 +128,7 @@ credentials, .NET coding standards, a deadline. None blocks the first slice.
 
 Requirement from the owner, 2026-12-26: keep the performance that Rust was chosen for.
 
-**Method.** The same open-loop load, machine, PostgreSQL, Redis and processor stub for both routers, one at a
+**Method.** The same closed-loop load (a fixed number of callers, each waiting for its answer), machine, PostgreSQL, Redis and processor stub for both routers, one at a
 time. Both use optimised builds and PostgreSQL storage, which is the router's default
 (`MerchantStorageScheme::PostgresOnly`). Redis-first storage is opt-in per merchant and would be compared separately.
 The processor stub answers immediately, so the result shows router overhead, not processor latency.
@@ -136,3 +137,13 @@ The processor stub answers immediately, so the result shows router overhead, not
 service, so that Native AOT remains possible. JIT or AOT is decided by measurement.
 
 No absolute target is set, because figures from a shared 4-core container do not predict production.
+
+## 10. Known gaps
+
+| Gap | Severity | What closes it |
+|---|---|---|
+| An authorisation that times out has no processor transaction id, so `force_sync` cannot find it and the payment stays `processing` | High | Processor webhooks, or a search by the `order_id` metadata that is already sent |
+| The Rust router does not read `dotnet.payment_ownership`. It could still act on a payment that .NET owns | High | The routing layer in front must send each payment to its owner. That layer is not built |
+| Outgoing webhooks, events and analytics are not produced for .NET payments | High | Port or bridge the event outbox before any merchant depends on it |
+| Parity is shown on Stripe's request shape, against a stub | Medium | Run the same scenarios on a Stripe test account |
+| A partly captured payment that is cancelled becomes `cancelled` in Rust, with no call to the processor. .NET refuses instead | Medium | Owner to confirm the refusal; worth reporting upstream |

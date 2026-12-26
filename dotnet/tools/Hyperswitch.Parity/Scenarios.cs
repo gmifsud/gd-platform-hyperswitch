@@ -90,6 +90,9 @@ public static class Scenarios
         new("no-api-key", new Step("create", HttpMethod.Post, "/payments", Payment(confirm: false), Authenticated: false)),
     ];
 
+    public static readonly Step CreateOnly = Create(Payment(confirm: false));
+    public static readonly Step Charge = Create(Payment(confirm: true, card: Visa));
+
     private static JsonObject Payment(bool confirm, string? card = null, string capture = "automatic")
     {
         var body = new JsonObject

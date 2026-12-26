@@ -1,4 +1,3 @@
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using Grpc.Core;
 using Hyperswitch.Application;
@@ -25,6 +24,11 @@ public sealed class ConnectorServiceGateway(CallInvoker channel, RouterOptions o
         {
             var response = await CallAsync("create customer", account, referenceId, call => _customers.CreateAsync(request, call), cancellation);
             return Text(response.ConnectorCustomerId);
+        }
+        catch (ConnectorOutcomeUnknownException exception) when (exception.InnerException is RpcException { StatusCode: StatusCode.Unavailable })
+        {
+            // Nothing was charged yet, so stop here. Going on would leave the payment waiting for an outcome that never comes.
+            throw ApiException.ProcessorUnreachable();
         }
         catch (ConnectorOutcomeUnknownException) when (!cancellation.IsCancellationRequested)
         {
@@ -170,7 +174,10 @@ public sealed class ConnectorServiceGateway(CallInvoker channel, RouterOptions o
         var credentials = JsonNode.Parse(account.Credentials)!;
         return (account.ConnectorName, credentials["auth_type"]?.ToString()) switch
         {
-            ("stripe", "HeaderKey") => JsonSerializer.Serialize(new { config = new { Stripe = new { api_key = credentials["api_key"]!.ToString() } } }),
+            ("stripe", "HeaderKey") => new JsonObject
+            {
+                ["config"] = new JsonObject { ["Stripe"] = new JsonObject { ["api_key"] = credentials["api_key"]!.ToString() } },
+            }.ToJsonString(),
             _ => throw ApiException.NotSupported($"The connector {account.ConnectorName}"),
         };
     }

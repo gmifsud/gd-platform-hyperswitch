@@ -39,7 +39,8 @@ public sealed class ConnectorOutcomeUnknownException(string operation, Exception
 
 public interface IConnectorGateway
 {
-    /// <summary>Creates a customer at the processor. Returns null if the processor refuses, because a payment does not need one.</summary>
+    /// <summary>Creates a customer at the processor. Returns null if the processor refuses, because a payment does not need one.
+    /// Throws <see cref="ApiException"/> if the processor cannot be reached at all.</summary>
     Task<string?> CreateCustomerAsync(ConnectorAccount account, string referenceId, CancellationToken cancellation);
 
     Task<PaymentOutcome> AuthorizeAsync(ConnectorAccount account, AuthorizeCommand command, CancellationToken cancellation);

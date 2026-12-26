@@ -34,6 +34,7 @@ public sealed class ApiException(int status, string type, string code, string me
     /// <summary>Rust answers 422 with an unrelated webhook message here; a conflict status is deliberate.</summary>
     public static ApiException ResourceBusy() => new(409, "lock_timeout", "HE_00", "Resource is busy. Please try again later.");
 
+    public static ApiException ProcessorUnreachable() => new(503, "api", "HE_00", "The payment processor cannot be reached. The payment was not attempted and can be confirmed again");
     public static ApiException Internal() => new(500, "api", "HE_00", "Something went wrong");
 
     /// <summary>For anything outside the ported slice. Refusing is safer than ignoring what was asked for.</summary>
