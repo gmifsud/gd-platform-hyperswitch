@@ -6,6 +6,8 @@ namespace Hyperswitch.Parity;
 
 public sealed record Merchant(string MerchantId, string ApiKey, string ProfileId, string ConnectorAccountId)
 {
+    public const string WebhookSecret = "whsec_parity";
+
     public static async Task<Merchant> LoadAsync(string path) =>
         JsonSerializer.Deserialize<Merchant>(await File.ReadAllTextAsync(path))!;
 
@@ -30,6 +32,7 @@ public sealed record Merchant(string MerchantId, string ApiKey, string ProfileId
             ["profile_id"] = profileId,
             ["connector_account_details"] = new JsonObject { ["auth_type"] = "HeaderKey", ["api_key"] = "stub_processor_key" },
             ["test_mode"] = true,
+            ["connector_webhook_details"] = new JsonObject { ["merchant_secret"] = WebhookSecret },
             ["payment_methods_enabled"] = new JsonArray(new JsonObject
             {
                 ["payment_method"] = "card",

@@ -13,6 +13,11 @@ public static class Endpoints
         {
             var body = await ReadAsync(context, RequestJson.Default.CreatePaymentBody);
             var command = body.ToCommand(Services<TimeProvider>(context).GetUtcNow());
+            if (HandoverOf(context) is { } handover)
+            {
+                await RequireSupportAsync(context, merchant, command);
+                handover.Closed = true;
+            }
             return Payment(await Services<PaymentService>(context).CreateAsync(merchant, command, context.RequestAborted), merchant);
         }));
         app.MapGet("/payments/{id}", Handle(async (context, merchant) =>
@@ -50,14 +55,98 @@ public static class Endpoints
         }));
     }
 
-    /// <summary>Authenticates the merchant, runs the request and turns every error into the router's error format.</summary>
-    private static RequestDelegate Handle(Func<HttpContext, Merchant, Task<Action<Utf8JsonWriter>>> run) => async context =>
+    /// <summary>The methods that Rust accepts.</summary>
+    private static readonly string[] WebhookMethods = ["POST", "GET", "PUT"];
+
+    /// <summary>Called by processors, which prove who they are with a signature instead of an API key.</summary>
+    public static void MapWebhooks(this IEndpointRouteBuilder app) =>
+        app.MapMethods("/webhooks/{merchant}/{connector}", WebhookMethods, Guard(async context =>
+        {
+            var route = context.Request.RouteValues;
+            var (merchant, connector) = ((string)route["merchant"]!, (string)route["connector"]!);
+            var handover = HandoverOf(context);
+            if (handover is not null) handover.NamesNothingOwned = true;
+            // Spares merchants that never used .NET from any of its checks.
+            if (handover is not null && !await Services<IOwnership>(context).OwnsPaymentsOfAsync(merchant, context.RequestAborted)) throw ApiException.WebhookResourceNotFound();
+
+            var headers = context.Request.Headers.ToDictionary(header => header.Key, header => header.Value.ToString());
+            using var body = new MemoryStream();
+            await ReadAsync(() => context.Request.Body.CopyToAsync(body, context.RequestAborted));
+
+            var service = Services<WebhookService>(context);
+            var target = await service.FindAsync(merchant, connector, new WebhookDelivery(headers, body.ToArray()), context.RequestAborted);
+            if (handover is not null)
+            {
+                if (target.Id is null) throw ApiException.NotSupported($"The event {target.Event.Type}");
+                handover.Closed = true;
+            }
+            await service.ApplyAsync(target, context.RequestAborted);
+        }));
+
+    /// <summary>What .NET has no code for. It goes to the Rust router, unless it names something that .NET owns.</summary>
+    public static void MapEverythingElse(this IEndpointRouteBuilder app)
+    {
+        var refuse = Guard(async context =>
+        {
+            HandoverOf(context)!.MerchantId = (await FindMerchantAsync(context))?.MerchantId;
+            throw ApiException.NotSupported($"{context.Request.Method} {context.Request.Path}");
+        });
+        foreach (var root in new[] { "/payments", "/refunds", "/webhooks" }) app.Map(root + "/{**rest}", refuse);
+    }
+
+    /// <summary>
+    /// A payment cannot change owner, so .NET only takes one that it can finish. One that is confirmed later could be confirmed
+    /// in a way that .NET does not support, for example by the customer's browser.
+    /// </summary>
+    private static async Task RequireSupportAsync(HttpContext context, Merchant merchant, CreatePayment command)
+    {
+        if (command.PaymentId is { } id && RustRouter.ReservedIds.Contains(id)) throw ApiException.NotSupported($"The payment id {id}");
+        if (command.Confirmation is null) throw ApiException.NotSupported("Creating a payment without confirming it");
+        if (!await Services<IOwnership>(context).TakesNewPaymentsAsync(merchant.MerchantId, command.ProfileId, context.RequestAborted))
+            throw ApiException.NotSupported("This merchant");
+    }
+
+    /// <summary>Authenticates the merchant and writes the result.</summary>
+    private static RequestDelegate Handle(Func<HttpContext, Merchant, Task<Action<Utf8JsonWriter>>> run) => Guard(async context =>
+    {
+        var merchant = await FindMerchantAsync(context);
+        if (HandoverOf(context) is { } handover)
+        {
+            handover.MerchantId = merchant?.MerchantId;
+            handover.NamesNothingOwned = HttpMethods.IsPost(context.Request.Method) && context.Request.Path.Equals("/payments");
+        }
+        await WriteAsync(context, 200, await run(context, merchant ?? throw ApiException.Unauthorized()));
+    });
+
+    private static async Task<Merchant?> FindMerchantAsync(HttpContext context)
+    {
+        var apiKey = context.Request.Headers["api-key"].ToString().Trim();
+        return apiKey.Length == 0 ? null : await Services<IMerchantDirectory>(context).FindByApiKeyAsync(apiKey, context.RequestAborted);
+    }
+
+    /// <summary>Turns every error into the router's error format, or passes the request to the Rust router if that is where it belongs.</summary>
+    private static RequestDelegate Guard(Func<HttpContext, Task> run) => async context =>
     {
         try
         {
-            var apiKey = context.Request.Headers["api-key"].ToString().Trim();
-            var merchant = apiKey.Length == 0 ? null : await Services<IMerchantDirectory>(context).FindByApiKeyAsync(apiKey, context.RequestAborted);
-            await WriteAsync(context, 200, await run(context, merchant ?? throw ApiException.Unauthorized()));
+            if (context.RequestServices.GetService<RustRouter>() is not { } rust)
+            {
+                await run(context);
+                return;
+            }
+            var handover = await KeepBodyAsync(context);
+            ApiException refusal;
+            try
+            {
+                await run(context);
+                return;
+            }
+            catch (ApiException error)
+            {
+                refusal = error;
+            }
+            if (!await rust.MayTakeAsync(context, handover, refusal)) throw refusal;
+            await rust.ForwardAsync(context, handover);
         }
         catch (ApiException error)
         {
@@ -71,16 +160,39 @@ public static class Endpoints
         }
     };
 
+    private static async Task<Handover> KeepBodyAsync(HttpContext context)
+    {
+        using var body = new MemoryStream();
+        await ReadAsync(() => context.Request.Body.CopyToAsync(body, context.RequestAborted));
+        var handover = new Handover(body.ToArray());
+        context.Request.Body = new MemoryStream(handover.Body);
+        context.Features.Set(handover);
+        return handover;
+    }
+
+    /// <summary>Null if there is no Rust router to pass requests to.</summary>
+    private static Handover? HandoverOf(HttpContext context) => context.Features.Get<Handover>();
+
     private static async Task<T> ReadAsync<T>(HttpContext context, JsonTypeInfo<T> type) where T : class
     {
         try
         {
-            return await JsonSerializer.DeserializeAsync(context.Request.Body, type, context.RequestAborted) ?? throw ApiException.InvalidJson("expected an object");
+            T? body = null;
+            await ReadAsync(async () => body = await JsonSerializer.DeserializeAsync(context.Request.Body, type, context.RequestAborted));
+            return body ?? throw ApiException.InvalidJson("expected an object");
         }
         catch (JsonException exception)
         {
             // The parser's message can quote the body, which can hold a card number, so only the place is reported.
             throw ApiException.InvalidJson($"invalid value at {exception.Path ?? "$"}");
+        }
+    }
+
+    private static async Task ReadAsync(Func<Task> read)
+    {
+        try
+        {
+            await read();
         }
         catch (BadHttpRequestException exception)
         {

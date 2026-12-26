@@ -6,7 +6,6 @@ using Hyperswitch.Infrastructure;
 using Hyperswitch.Infrastructure.Connectors;
 using Hyperswitch.Infrastructure.Postgres;
 using Hyperswitch.Infrastructure.Security;
-using Npgsql;
 using StackExchange.Redis;
 
 // Rust: server.request_body_limit.
@@ -26,20 +25,32 @@ var channel = GrpcChannel.ForAddress(options.ConnectorService, new GrpcChannelOp
 builder.Services
     .AddSingleton(options)
     .AddSingleton(TimeProvider.System)
-    .AddSingleton(new NpgsqlSlimDataSourceBuilder(options.Database).EnableJsonTypes().Build())
+    .AddSingleton(Database.Connect(options.Database))
     .AddSingleton<IConnectionMultiplexer>(redis)
     .AddSingleton(new ApiKeyHasher(Convert.FromHexString(options.ApiKeyHashKey)))
     .AddSingleton<IMerchantDirectory, MerchantDirectory>()
     .AddSingleton<IPaymentStore, PaymentStore>()
+    .AddSingleton<IOwnership, Ownership>()
     .AddSingleton<IPaymentLock, RedisPaymentLock>()
     .AddSingleton<IConnectorGateway>(new ConnectorServiceGateway(channel.CreateCallInvoker(), options))
     .AddSingleton<PaymentService>()
-    .AddSingleton<RefundService>();
+    .AddSingleton<RefundService>()
+    .AddSingleton<WebhookService>()
+    .AddSingleton<ReconciliationService>()
+    .AddHostedService<ReconciliationWorker>();
+
+if (options.RustRouter is { } rustRouter)
+{
+    var http = new HttpMessageInvoker(new SocketsHttpHandler { UseProxy = false, UseCookies = false, AllowAutoRedirect = false });
+    builder.Services.AddSingleton(services => new RustRouter(http, rustRouter, services.GetRequiredService<IOwnership>()));
+}
 
 var app = builder.Build();
 app.MapGet("/health", () => "health is good");
 app.MapPayments();
 app.MapRefunds();
+app.MapWebhooks();
+if (options.RustRouter is not null) app.MapEverythingElse();
 app.Run();
 
 // Read by hand, because the configuration binder needs either reflection, which Native AOT lacks, or optional properties.
@@ -54,6 +65,7 @@ static RouterOptions ReadOptions(IConfiguration section)
         PublicUrl = new Uri(Required(nameof(RouterOptions.PublicUrl))),
         MasterEncryptionKey = Required(nameof(RouterOptions.MasterEncryptionKey)),
         ApiKeyHashKey = Required(nameof(RouterOptions.ApiKeyHashKey)),
+        RustRouter = section[nameof(RouterOptions.RustRouter)] is { Length: > 0 } rust ? new Uri(rust) : null,
         TenantId = section[nameof(RouterOptions.TenantId)] ?? RouterOptions.DefaultTenant,
         RedisKeyPrefix = section[nameof(RouterOptions.RedisKeyPrefix)] ?? "",
     };

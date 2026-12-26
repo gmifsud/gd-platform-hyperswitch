@@ -41,7 +41,7 @@ public sealed partial class PaymentService(
             Status = request.Confirmation is null ? IntentStatus.RequiresPaymentMethod : IntentStatus.RequiresConfirmation,
             AttemptStatus = request.Confirmation is null ? AttemptStatus.PaymentMethodAwaited : AttemptStatus.ConfirmationAwaited,
             Amount = request.Amount,
-                        Currency = request.Currency,
+            Currency = request.Currency,
             CaptureMethod = request.CaptureMethod,
             ClientSecret = Identifiers.New($"{paymentId}_secret"),
             CreatedAt = now,
@@ -109,8 +109,35 @@ public sealed partial class PaymentService(
 
         await using var held = await locks.AcquireAsync(merchant.MerchantId, paymentId, cancellation);
         var payment = await FindAsync(merchant, paymentId, cancellation);
-        if (payment.ConnectorTransactionId is null || !NeedsSync(payment.Status)) return payment;
+        return payment.ConnectorTransactionId is null || !NeedsSync(payment.Status) ? payment : await SyncAsync(payment, cancellation);
+    }
 
+    /// <summary>Brings an unsettled payment up to date with the processor, without a request from the merchant.</summary>
+    /// <param name="transactionId">The transaction that a verified event named. It is saved if the authorisation's answer was lost.</param>
+    public async Task<Payment> ReconcileAsync(string merchantId, string paymentId, string? transactionId, CancellationToken cancellation)
+    {
+        await using var held = await locks.AcquireAsync(merchantId, paymentId, cancellation);
+        var payment = await store.FindAsync(merchantId, paymentId, cancellation) ?? throw ApiException.PaymentNotFound();
+
+        if (payment.ConnectorTransactionId is { } known && transactionId is not null && known != transactionId)
+        {
+            LogSecondTransaction(paymentId, known, transactionId);
+            return payment;
+        }
+        if (!NeedsSync(payment.Status)) return payment;
+        if ((payment.ConnectorTransactionId ?? transactionId) is not { } transaction)
+        {
+            LogNoTransaction(paymentId, payment.AttemptId);
+            return payment;
+        }
+        // Saved before the call, so that a failed sync does not lose it again.
+        if (payment.ConnectorTransactionId is null)
+            payment = await ClaimAsync(payment, payment with { ConnectorTransactionId = transaction }, "updated", cancellation);
+        return await SyncAsync(payment, cancellation);
+    }
+
+    private async Task<Payment> SyncAsync(Payment payment, CancellationToken cancellation)
+    {
         var account = await AccountOfAsync(payment, cancellation);
         return await SettleAsync(payment, payment, PaymentOperation.Sync,
             () => connectors.SyncAsync(account, new SyncCommand(payment.AttemptId, TransactionOf(payment), payment.Amount, payment.Currency, payment.CaptureMethod), CancellationToken.None),
@@ -186,6 +213,10 @@ public sealed partial class PaymentService(
         next = WithAmounts(Stamp(next), outcome);
         if (await store.TryUpdateAsync(claimed, next, CancellationToken.None)) return next;
 
+        // The processor's event can arrive before its answer, and can then have recorded the same result already.
+        var current = await store.FindAsync(claimed.MerchantId, claimed.PaymentId, CancellationToken.None);
+        if (current is not null && current.AttemptStatus == next.AttemptStatus && current.ConnectorTransactionId == next.ConnectorTransactionId) return current;
+
         LogLostUpdate(operation, claimed.PaymentId, next.Status.ToSnakeCase());
         throw new InvalidOperationException($"Payment {claimed.PaymentId} changed while the processor was handling its {operation}");
     }
@@ -223,6 +254,12 @@ public sealed partial class PaymentService(
 
     [LoggerMessage(LogLevel.Error, "The outcome of {Operation} for payment {PaymentId} is unknown. It stays in flight and needs a sync")]
     private partial void LogUnknownOutcome(Exception exception, PaymentOperation operation, string paymentId);
+
+    [LoggerMessage(LogLevel.Critical, "The processor has a second transaction for payment {PaymentId}: {SecondTransactionId}, besides {TransactionId}. The customer may have been charged twice")]
+    private partial void LogSecondTransaction(string paymentId, string transactionId, string secondTransactionId);
+
+    [LoggerMessage(LogLevel.Error, "Payment {PaymentId} is unsettled and has no processor transaction. Unless its webhook arrives, search the processor for order_id {AttemptId}")]
+    private partial void LogNoTransaction(string paymentId, string attemptId);
 
     [LoggerMessage(LogLevel.Critical, "The processor completed {Operation} for payment {PaymentId} with status {Status}, but the payment had changed and the result was not saved")]
     private partial void LogLostUpdate(PaymentOperation operation, string paymentId, string status);

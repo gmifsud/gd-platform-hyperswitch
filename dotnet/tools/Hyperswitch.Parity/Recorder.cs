@@ -1,4 +1,6 @@
 using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Dapper;
@@ -29,15 +31,26 @@ public sealed class Recorder(string target, string stub, string database, Mercha
     private async Task<JsonObject> RunAsync(Scenario scenario)
     {
         await _stub.PostAsync("/_reset", null);
-        var ids = new Dictionary<string, string>();
+        var ids = new Dictionary<string, string>
+        {
+            ["merchant_id"] = merchant.MerchantId,
+            ["connector_account_id"] = merchant.ConnectorAccountId,
+            ["new_payment_id"] = $"pay_{Guid.NewGuid():N}"[..24],
+            ["new_refund_id"] = $"ref_{Guid.NewGuid():N}"[..24],
+        };
         var normaliser = new Normaliser(merchant);
         var steps = new JsonObject();
 
         foreach (var (step, index) in scenario.Steps.Select((step, index) => (step, index)))
         {
-            var (status, body) = await SendAsync(step, ids);
             foreach (var key in new[] { "payment_id", "refund_id" })
-                if (body?[key]?.ToString() is { Length: > 0 } id) ids[key] = id;
+                if (step.Body?[key]?.ToString() == $"{{new_{key}}}") ids[key] = ids[$"new_{key}"];
+            var (status, body) = await SendAsync(step, ids);
+            foreach (var key in new[] { "payment_id", "refund_id", "connector_transaction_id" })
+                if ((body as JsonObject)?[key]?.ToString() is { Length: > 0 } id) ids[key] = id;
+            // Rust lists refunds in whatever order the database returns them.
+            if ((body as JsonObject)?["refunds"] is JsonArray refunds)
+                body["refunds"] = new JsonArray(refunds.OrderBy(refund => refund!["created_at"]!.ToString(), StringComparer.Ordinal).Select(refund => refund!.DeepClone()).ToArray());
             steps[$"{index + 1}-{step.Name}"] = new JsonObject { ["status"] = status, ["body"] = normaliser.Apply(body) };
         }
 
@@ -56,10 +69,33 @@ public sealed class Recorder(string target, string stub, string database, Mercha
         using var request = new HttpRequestMessage(step.Method, Fill(step.Path));
         if (step.Authenticated) request.Headers.Add("api-key", merchant.ApiKey);
         if (step.Body is not null) request.Content = JsonContent.Create(JsonNode.Parse(Fill(step.Body.ToJsonString())));
+        if (step.Event is { } happened) await SignAsync(request, happened with { Reference = Fill(happened.Reference) });
 
-        using var response = await _http.SendAsync(request);
+        using var response = await (step.AtProcessor ? _stub : _http).SendAsync(request);
         var text = await response.Content.ReadAsStringAsync();
-        return ((int)response.StatusCode, text.Length == 0 ? null : JsonNode.Parse(text));
+        var isJson = response.Content.Headers.ContentType?.MediaType == "application/json";
+        return ((int)response.StatusCode, text.Length == 0 ? null : isJson ? JsonNode.Parse(text) : JsonValue.Create(text));
+    }
+
+    /// <summary>Builds and signs the event as Stripe does: HMAC-SHA256 over the time, a dot and the body.</summary>
+    private async Task SignAsync(HttpRequestMessage request, WebhookEvent happened)
+    {
+        using var found = await _stub.GetAsync($"/_object/{happened.Reference}");
+        var subject = found.IsSuccessStatusCode
+            ? JsonNode.Parse(await found.Content.ReadAsStringAsync())
+            : new JsonObject { ["id"] = "pi_stub99999999", ["object"] = "payment_intent", ["amount"] = 1, ["currency"] = "usd", ["created"] = 1767225600, ["status"] = "succeeded", ["metadata"] = new JsonObject() };
+        var body = new JsonObject
+        {
+            ["id"] = "evt_stub",
+            ["object"] = "event",
+            ["type"] = happened.Type,
+            ["data"] = new JsonObject { ["object"] = subject },
+        }.ToJsonString();
+
+        var time = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var signature = HMACSHA256.HashData(Encoding.UTF8.GetBytes(happened.Secret), Encoding.UTF8.GetBytes($"{time}.{body}"));
+        request.Content = new StringContent(body, Encoding.UTF8, "application/json");
+        request.Headers.Add("Stripe-Signature", $"t={time},v1={Convert.ToHexStringLower(signature)}");
     }
 
     private async Task<JsonNode> ReadDatabaseAsync(string paymentId)

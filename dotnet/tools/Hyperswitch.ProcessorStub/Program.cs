@@ -9,6 +9,9 @@ var refunds = new ConcurrentDictionary<string, JsonObject>();
 var log = new ConcurrentQueue<JsonObject>();
 var sequence = 0;
 
+// A refund of this amount goes through, but the connection drops before the answer.
+const long LostAnswerRefundAmount = 777;
+
 string NewId(string prefix) => $"{prefix}_stub{Interlocked.Increment(ref sequence):D8}";
 
 // The Rust router will not start unless Superposition, its configuration service, lists its experiments.
@@ -59,6 +62,7 @@ app.MapPost("/v1/payment_intents", async (HttpRequest request) =>
     intent.Capturable = manual ? amount : 0;
     intent.Received = manual ? 0 : amount;
     intents[intent.Id] = intent;
+    if (card == Cards.LostAnswer) request.HttpContext.Abort();
     return Results.Json(intent.ToJson());
 });
 
@@ -118,6 +122,7 @@ app.MapPost("/v1/refunds", async (HttpRequest request) =>
             ["status"] = "succeeded",
         };
         refunds[refund["id"]!.ToString()] = refund;
+        if (amount == LostAnswerRefundAmount) request.HttpContext.Abort();
         return Results.Json(refund);
     }
 });
@@ -126,6 +131,19 @@ app.MapGet("/v1/refunds/{id}", async (string id, HttpRequest request) =>
 {
     await Record(request);
     return refunds.TryGetValue(id, out var refund) ? Results.Json(refund) : Missing("refund", id);
+});
+
+// What Stripe would put in data.object of an event, found by the reference that the router sent along.
+app.MapGet("/_object/{reference}", (string reference) =>
+    refunds.Values.FirstOrDefault(refund => refund["metadata"]!["order_id"]!.ToString() == reference) is { } refund ? Results.Json(refund)
+    : intents.Values.FirstOrDefault(intent => intent.OrderId == reference) is { } intent ? Results.Json(intent.ToJson())
+    : Results.NotFound());
+
+// A refund that the bank sent back after it had succeeded.
+app.MapPost("/_fail-refund/{reference}", (string reference) =>
+{
+    refunds.Values.First(refund => refund["metadata"]!["order_id"]!.ToString() == reference)["status"] = "failed";
+    return Results.Ok();
 });
 
 app.MapGet("/_log", () => Results.Json(new JsonArray(log.Select(entry => entry.DeepClone()).ToArray())));
@@ -163,6 +181,9 @@ static class Cards
     /// <summary>Answers after the caller has given up, although the charge goes through.</summary>
     private const string SlowSuccess = "4000000000000077";
 
+    /// <summary>The charge goes through, but the connection drops before the answer.</summary>
+    public const string LostAnswer = "4000000000003220";
+
     public static TimeSpan? DelayFor(string card) => card == SlowSuccess ? TimeSpan.FromSeconds(5) : null;
 
     public static (string Code, string Message)? DeclineFor(string card) => card switch
@@ -179,6 +200,7 @@ sealed class Intent(string id, long amount, string currency, string chargeId, st
     public long Amount => amount;
     public string Currency => currency;
     public string ChargeId => chargeId;
+    public string? OrderId => orderId;
     public string Status { get; set; } = "requires_payment_method";
     public long Capturable { get; set; }
     public long Received { get; set; }

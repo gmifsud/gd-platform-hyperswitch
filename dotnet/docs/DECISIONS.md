@@ -28,3 +28,13 @@ Taken on G's instruction of 2026-12-26 to "take the recommended decisions" and r
 | 14 | Answer 409 when a payment is locked by another request | Rust answers 422 with a message about webhooks | Copy Rust | Low |
 | 15 | Create a processor customer for each payment, as Rust does | Parity. It is an extra processor call per payment, so worth questioning later | Skip it | Low |
 | 16 | Answer 503 and leave the payment confirmable when the connector service is down | Nothing has been charged at that point | Leave it `processing` | Low |
+| 17 | Publish with Native AOT | Half the memory of the JIT build (about 60 against 140 MiB) and less CPU, with the same parity result ([RESULTS.md](RESULTS.md)) | JIT | Low, one build property. Later libraries must support AOT |
+| 18 | Take the status from the processor, not from the webhook | Repeated, late and replayed events cannot set an old status | Trust the event, as Rust does. Saves one processor call | Low |
+| 19 | Refuse webhooks that fail verification, or have no secret to check against | An unverified event could tie a payment to somebody else's transaction | Ask the processor under a rate limit, as Rust does | Low |
+| 20 | Answer 501 to events that .NET cannot handle, such as disputes | Accepting one would make Stripe drop it | Accept and ignore | Low |
+| 21 | Never fail a payment on a guess when its transaction is unknown | It could hide a charge. A person has to look | Fail it after a time limit | Low |
+| 22 | Keep the schedule of the background check in `dotnet.payment_ownership` | No change to Rust's tables, and it is saved together with the payment | Rust's `process_tracker` table, which its scheduler would also pick up | Low |
+| 23 | .NET passes to Rust what it does not own, instead of a separate proxy | Only .NET knows what it supports. A proxy would repeat its checks and add a hop to every payment | Separate proxy | Medium: Rust's payment traffic depends on .NET |
+| 24 | Create without confirm goes to Rust | It may be confirmed later in a way .NET does not support, and a payment cannot change owner | Take it and refuse the confirmation | Low |
+| 25 | Roll out merchant by merchant, in a table | Turning it off takes one statement and no restart | A percentage of traffic, a setting | Low |
+| 26 | Disputes go to Rust, also for .NET's payments (replaces 20 when a Rust router is set) | Rust accepts only signed ones and does not change the payment's status | Refuse with 501 | Low |

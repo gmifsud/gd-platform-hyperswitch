@@ -40,11 +40,11 @@ public static class PaymentRules
     };
 
     /// <summary>The refund status when the processor answers with an error. Source: crates/router/src/core/refunds.rs.</summary>
-    public static RefundStatus WhenRefundRejected(bool syncing, int httpStatus) => (syncing, httpStatus) switch
+    public static RefundStatus WhenRefundRejected(bool syncing, int httpStatus, RefundStatus previous) => (syncing, httpStatus) switch
     {
         (false, >= 500 and <= 511) => RefundStatus.Pending,
         (false, _) or (true, >= 200 and < 300) => RefundStatus.Failure,
-        _ => RefundStatus.Pending,
+        _ => previous,
     };
 
     /// <summary>What can still be refunded. Pending refunds count as spent, because they may yet succeed.</summary>

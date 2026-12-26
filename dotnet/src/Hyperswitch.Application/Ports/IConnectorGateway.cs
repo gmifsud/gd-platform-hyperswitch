@@ -30,6 +30,23 @@ public sealed record PaymentOutcome(AttemptStatus? Status, string? TransactionId
 
 public sealed record RefundOutcome(RefundStatus? Status, string? ConnectorRefundId, ConnectorFailure? Failure, int HttpStatus);
 
+/// <param name="Headers">Names as received. The connector service looks them up without regard to case.</param>
+public sealed record WebhookDelivery(IDictionary<string, string> Headers, byte[] Body);
+
+public enum EventSubject
+{
+    /// <summary>Nothing needs to be done.</summary>
+    None,
+    Payment,
+    Refund,
+
+    /// <summary>It matters, but .NET cannot handle it yet.</summary>
+    Unsupported,
+}
+
+/// <param name="Reference">The id that the router gave the processor: the attempt for a payment, the refund for a refund.</param>
+public sealed record ProcessorEvent(EventSubject Subject, string Type, string? Reference, string? TransactionId, string? ConnectorRefundId, bool Verified);
+
 /// <summary>
 /// The call may or may not have reached the processor. The money may have moved,
 /// so the caller must not treat this as a failure or try again.
@@ -49,4 +66,7 @@ public interface IConnectorGateway
     Task<PaymentOutcome> SyncAsync(ConnectorAccount account, SyncCommand command, CancellationToken cancellation);
     Task<RefundOutcome> RefundAsync(ConnectorAccount account, RefundCommand command, CancellationToken cancellation);
     Task<RefundOutcome> SyncRefundAsync(ConnectorAccount account, RefundSyncCommand command, CancellationToken cancellation);
+
+    /// <summary>Reads the event and says whether its signature is right. If it is not, nothing in it may be acted on.</summary>
+    Task<ProcessorEvent> ReadEventAsync(ConnectorAccount account, WebhookDelivery delivery, CancellationToken cancellation);
 }

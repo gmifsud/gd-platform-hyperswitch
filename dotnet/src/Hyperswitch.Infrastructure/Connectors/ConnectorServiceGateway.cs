@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Google.Protobuf;
 using Grpc.Core;
 using Hyperswitch.Application;
 using Hyperswitch.Application.Ports;
@@ -16,6 +17,7 @@ public sealed class ConnectorServiceGateway(CallInvoker channel, RouterOptions o
     private readonly Types.PaymentService.PaymentServiceClient _payments = new(channel);
     private readonly Types.RefundService.RefundServiceClient _refunds = new(channel);
     private readonly CustomerService.CustomerServiceClient _customers = new(channel);
+    private readonly EventService.EventServiceClient _events = new(channel);
 
     public async Task<string?> CreateCustomerAsync(ConnectorAccount account, string referenceId, CancellationToken cancellation)
     {
@@ -144,6 +146,61 @@ public sealed class ConnectorServiceGateway(CallInvoker channel, RouterOptions o
         }, call), cancellation);
         return Convert(response);
     }
+
+    public async Task<ProcessorEvent> ReadEventAsync(ConnectorAccount account, WebhookDelivery delivery, CancellationToken cancellation)
+    {
+        var details = new RequestDetails { Method = Types.HttpMethod.Post, Headers = { delivery.Headers }, Body = ByteString.CopyFrom(delivery.Body) };
+        try
+        {
+            var handled = await CallAsync("verify event", account, account.Id, call => _events.HandleEventAsync(new EventServiceHandleRequest
+            {
+                RequestDetails = details,
+                WebhookSecrets = new WebhookSecrets { Secret = account.WebhookSecret ?? "" },
+            }, call), cancellation);
+            var verified = handled.SourceVerified && !string.IsNullOrEmpty(account.WebhookSecret);
+
+            // Only this call gives the router's own reference, and only the one above gives the processor's id of a refund.
+            var parsed = await CallAsync("read event", account, account.Id, call => _events.ParseEventAsync(new EventServiceParseRequest { RequestDetails = details }, call), cancellation);
+            var type = handled.EventType.ToString();
+            return (SubjectOf(handled.EventType), parsed.Reference?.ResourceCase) switch
+            {
+                (EventSubject.Payment, EventReference.ResourceOneofCase.Payment) =>
+                    new(EventSubject.Payment, type, Text(parsed.Reference.Payment.MerchantTransactionId), Text(parsed.Reference.Payment.ConnectorTransactionId), null, verified),
+                (EventSubject.Refund, EventReference.ResourceOneofCase.Refund) =>
+                    new(EventSubject.Refund, type, Text(parsed.Reference.Refund.MerchantRefundId), Text(parsed.Reference.Refund.ConnectorTransactionId), Text(handled.EventContent?.RefundsResponse?.ConnectorRefundId ?? ""), verified),
+                (EventSubject.None, _) => new(EventSubject.None, type, null, null, null, verified),
+                _ => new(EventSubject.Unsupported, type, null, null, null, verified),
+            };
+        }
+        catch (ConnectorOutcomeUnknownException exception)
+        {
+            // The service answers any event it cannot decode with one of several codes, so only the codes for not answering at all are told apart.
+            throw exception.InnerException is RpcException { StatusCode: StatusCode.Unavailable or StatusCode.DeadlineExceeded or StatusCode.Cancelled }
+                ? ApiException.WebhookNotRead()
+                : ApiException.WebhookUnreadable();
+        }
+    }
+
+    private static EventSubject SubjectOf(WebhookEventType type) => type switch
+    {
+        WebhookEventType.Unspecified => EventSubject.None,
+        WebhookEventType.PaymentIntentFailure
+            or WebhookEventType.PaymentIntentSuccess
+            or WebhookEventType.PaymentIntentProcessing
+            or WebhookEventType.PaymentIntentCancelled
+            or WebhookEventType.PaymentIntentCancelFailure
+            or WebhookEventType.PaymentIntentAuthorizationSuccess
+            or WebhookEventType.PaymentIntentAuthorizationFailure
+            or WebhookEventType.PaymentIntentCaptureSuccess
+            or WebhookEventType.PaymentIntentCaptureFailure
+            or WebhookEventType.PaymentIntentExpired
+            or WebhookEventType.PaymentActionRequired => EventSubject.Payment,
+        WebhookEventType.WebhookRefundFailure
+            or WebhookEventType.WebhookRefundSuccess
+            or WebhookEventType.WebhookRefundProcessing
+            or WebhookEventType.WebhookRefundReview => EventSubject.Refund,
+        _ => EventSubject.Unsupported,
+    };
 
     private async Task<T> CallAsync<T>(string operation, ConnectorAccount account, string reference, Func<CallOptions, AsyncUnaryCall<T>> call, CancellationToken cancellation)
     {

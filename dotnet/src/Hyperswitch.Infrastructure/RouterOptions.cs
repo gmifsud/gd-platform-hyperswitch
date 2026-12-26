@@ -18,6 +18,9 @@ public sealed class RouterOptions
     /// <summary>Hex. Rust: api_keys.hash_key.</summary>
     public required string ApiKeyHashKey { get; init; }
 
+    /// <summary>Where to send what .NET does not take. Null if .NET runs on its own.</summary>
+    public Uri? RustRouter { get; init; }
+
     public string TenantId { get; init; } = DefaultTenant;
     public string RedisKeyPrefix { get; init; } = "";
     public TimeSpan ConnectorTimeout { get; init; } = TimeSpan.FromSeconds(35);

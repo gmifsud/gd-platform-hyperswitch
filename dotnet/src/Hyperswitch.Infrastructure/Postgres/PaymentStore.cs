@@ -105,8 +105,47 @@ public sealed class PaymentStore(NpgsqlDataSource database) : IPaymentStore
     private const string UpdateRefundedTotal = """
         update payment_intent set state_metadata = '{"post_capture_void":null,"total_disputed_amount":null}'::jsonb || coalesce(state_metadata, '{}')
             || jsonb_build_object('total_refunded_amount', (
-                select sum(refund_amount) from refund where payment_id = $1 and merchant_id = $2 and refund_status = 'success'))
+                select coalesce(sum(refund_amount), 0) from refund where payment_id = $1 and merchant_id = $2 and refund_status = 'success'))
         where payment_id = $1 and merchant_id = $2
+        """;
+
+    /// <summary>The first check comes well after any request still in progress has given up.</summary>
+    private const string FirstCheck = "interval '5 minutes'";
+
+    private const string ScheduleCheck = $"""
+        update dotnet.payment_ownership set next_check_at = case when $3 then coalesce(next_check_at, $4 + {FirstCheck}) end
+        where payment_id = $1 and merchant_id = $2
+        """;
+
+    private const string ClaimDueChecks = $"""
+        update dotnet.payment_ownership o
+        set next_check_at = now() at time zone 'utc' + greatest({FirstCheck}, (now() at time zone 'utc' - o.created_at) / 4)
+        from (
+            select merchant_id, payment_id from dotnet.payment_ownership
+            where next_check_at <= now() at time zone 'utc' order by next_check_at limit $1 for update skip locked) due
+        where o.merchant_id = due.merchant_id and o.payment_id = due.payment_id
+        returning o.merchant_id, o.payment_id
+        """;
+
+    private const string LockOwnership = "select 1 from dotnet.payment_ownership where payment_id = $1 and merchant_id = $2 for update";
+
+    private const string StopCheckingIfSettled = """
+        update dotnet.payment_ownership set next_check_at = null
+        where payment_id = $1 and merchant_id = $2
+        and not exists (select 1 from payment_intent where payment_id = $1 and merchant_id = $2 and status = 'processing')
+        and not exists (select 1 from refund where payment_id = $1 and merchant_id = $2 and refund_status = 'pending')
+        """;
+
+    private const string SelectPaymentId = """
+        select payment_id from payment_attempt
+        where merchant_id = $1 and merchant_connector_id = $2 and (attempt_id = $3 or connector_transaction_id = $4)
+        order by attempt_id is not distinct from $3 desc limit 1
+        """;
+
+    private const string SelectRefundId = """
+        select refund_id from refund
+        where merchant_id = $1 and merchant_connector_id = $2 and (refund_id = $3 or connector_refund_id = $4)
+        order by refund_id is not distinct from $3 desc limit 1
         """;
 
     public async Task CreateAsync(Payment payment, CancellationToken cancellation)
@@ -172,6 +211,8 @@ public sealed class PaymentStore(NpgsqlDataSource database) : IPaymentStore
                     next.ModifiedAt, StorageScheme),
             },
         };
+        if (IntentStatus.Processing == current.Status || IntentStatus.Processing == next.Status)
+            batch.BatchCommands.Add(Command(ScheduleCheck, next.PaymentId, next.MerchantId, next.Status == IntentStatus.Processing, next.ModifiedAt));
         await batch.ExecuteNonQueryAsync(cancellation);
 
         // Both rows or neither. Disposing the transaction without a commit rolls it back.
@@ -209,6 +250,7 @@ public sealed class PaymentStore(NpgsqlDataSource database) : IPaymentStore
                 Command(InsertRefund, refund.RefundId, refund.InternalReferenceId, refund.PaymentId, refund.MerchantId, refund.OrganizationId, refund.ProfileId,
                     refund.AttemptId, refund.Connector, refund.ConnectorAccountId, refund.ConnectorTransactionId, refund.PaymentAmount, refund.Amount,
                     refund.Currency, refund.Reason, Json(refund.Metadata), CreatedBy(refund.MerchantId), StorageScheme, refund.CreatedAt),
+                Command(ScheduleCheck, refund.PaymentId, refund.MerchantId, true, refund.CreatedAt),
             },
         };
         try
@@ -242,12 +284,48 @@ public sealed class PaymentStore(NpgsqlDataSource database) : IPaymentStore
         batch.BatchCommands.Add(Command(UpdateRefund, next.RefundId, next.MerchantId, expected.ToSnakeCase(), next.Status.ToSnakeCase(), next.ConnectorRefundId,
             next.SentToGateway, failure?.Code, failure?.Reason ?? failure?.Message, failure is null ? null : ConnectorFailure.UnifiedCode,
             failure is null ? null : ConnectorFailure.UnifiedMessage, failure?.IssuerCode, failure?.IssuerMessage, next.ModifiedAt, StorageScheme));
-        if (next.Status == RefundStatus.Success) batch.BatchCommands.Add(Command(UpdateRefundedTotal, next.PaymentId, next.MerchantId));
+        if (RefundStatus.Success == expected || RefundStatus.Success == next.Status) batch.BatchCommands.Add(Command(UpdateRefundedTotal, next.PaymentId, next.MerchantId));
         await batch.ExecuteNonQueryAsync(cancellation);
 
         if (batch.BatchCommands[0].RecordsAffected != 1) return false;
         await transaction.CommitAsync(cancellation);
         return true;
+    }
+
+    public Task<string?> FindPaymentIdAsync(string merchantId, string connectorAccountId, string? attemptId, string? transactionId, CancellationToken cancellation) =>
+        FindIdAsync(Command(SelectPaymentId, merchantId, connectorAccountId, attemptId, transactionId), cancellation);
+
+    public Task<string?> FindRefundIdAsync(string merchantId, string connectorAccountId, string? refundId, string? connectorRefundId, CancellationToken cancellation) =>
+        FindIdAsync(Command(SelectRefundId, merchantId, connectorAccountId, refundId, connectorRefundId), cancellation);
+
+    public async Task<IReadOnlyList<(string MerchantId, string PaymentId)>> ClaimDueChecksAsync(int limit, CancellationToken cancellation)
+    {
+        await using var batch = database.CreateBatch();
+        batch.BatchCommands.Add(Command(ClaimDueChecks, limit));
+        await using var reader = await batch.ExecuteReaderAsync(cancellation);
+        var due = new List<(string, string)>();
+        while (await reader.ReadAsync(cancellation)) due.Add((reader.GetString(0), reader.GetString(1)));
+        return due;
+    }
+
+    public async Task StopCheckingIfSettledAsync(string merchantId, string paymentId, CancellationToken cancellation)
+    {
+        await using var connection = await database.OpenConnectionAsync(cancellation);
+        await using var transaction = await connection.BeginTransactionAsync(cancellation);
+        // Creating a refund updates the same row, so the second statement sees every refund that was created before it.
+        foreach (var sql in new[] { LockOwnership, StopCheckingIfSettled })
+        {
+            await using var batch = new NpgsqlBatch(connection, transaction) { BatchCommands = { Command(sql, paymentId, merchantId) } };
+            await batch.ExecuteNonQueryAsync(cancellation);
+        }
+        await transaction.CommitAsync(cancellation);
+    }
+
+    private async Task<string?> FindIdAsync(NpgsqlBatchCommand command, CancellationToken cancellation)
+    {
+        await using var batch = database.CreateBatch();
+        batch.BatchCommands.Add(command);
+        return (string?)await batch.ExecuteScalarAsync(cancellation);
     }
 
     private static Payment ReadPayment(DbDataReader row)

@@ -129,12 +129,12 @@ credentials, .NET coding standards, a deadline. None blocks the first slice.
 Requirement from the owner, 2026-12-26: keep the performance that Rust was chosen for.
 
 **Method.** The same closed-loop load (a fixed number of callers, each waiting for its answer), machine, PostgreSQL, Redis and processor stub for both routers, one at a
-time. Both use optimised builds and PostgreSQL storage, which is the router's default
+time. Both use optimised builds (Rust with the `release-fast` profile, which omits link-time optimisation) and PostgreSQL storage, which is the router's default
 (`MerchantStorageScheme::PostgresOnly`). Redis-first storage is opt-in per merchant and would be compared separately.
 The processor stub answers immediately, so the result shows router overhead, not processor latency.
 
 **Design constraints that keep the options open.** No reflection-based data access or serialisation in the
-service, so that Native AOT remains possible. JIT or AOT is decided by measurement.
+service, so that Native AOT remains possible. The measurements chose Native AOT: see [RESULTS.md](RESULTS.md).
 
 No absolute target is set, because figures from a shared 4-core container do not predict production.
 
@@ -142,8 +142,9 @@ No absolute target is set, because figures from a shared 4-core container do not
 
 | Gap | Severity | What closes it |
 |---|---|---|
-| An authorisation that times out has no processor transaction id, so `force_sync` cannot find it and the payment stays `processing` | High | Processor webhooks, or a search by the `order_id` metadata that is already sent |
-| The Rust router does not read `dotnet.payment_ownership`. It could still act on a payment that .NET owns | High | The routing layer in front must send each payment to its owner. That layer is not built |
+| If the processor never received an authorisation that timed out, no webhook comes and the payment stays `processing`. It is logged as an error | Medium | A search by the `order_id` metadata, which the connector service does not offer. See [PRD-WEBHOOKS.md](PRD-WEBHOOKS.md) |
+| .NET does not handle disputes. It passes them to Rust, which stores them | Low | Port disputes |
+| Rust still does not read `dotnet.payment_ownership`. Requests that reach it without passing through .NET can act on a .NET payment | Medium | The load balancer must send `/payments`, `/refunds` and `/webhooks` to .NET. See [PRD-ROUTING.md](PRD-ROUTING.md) |
 | Outgoing webhooks, events and analytics are not produced for .NET payments | High | Port or bridge the event outbox before any merchant depends on it |
 | Parity is shown on Stripe's request shape, against a stub | Medium | Run the same scenarios on a Stripe test account |
 | A partly captured payment that is cancelled becomes `cancelled` in Rust, with no call to the processor. .NET refuses instead | Medium | Refusal confirmed by the owner, 2026-12-26. Worth reporting upstream |
