@@ -1,0 +1,30 @@
+---
+title: "Decision log: Hyperswitch on .NET"
+type: decision-log
+status: active
+created: 2026-12-26
+tags: [hyperswitch, dotnet, decisions]
+---
+
+# Decision log
+
+Taken on G's instruction of 2026-12-26 to "take the recommended decisions" and review later.
+
+| # | Decision | Why | Rejected | Cost to reverse |
+|---|---|---|---|---|
+| 1 | Replace incrementally, not by full rewrite | Verifiable at each step while upstream moves | Big-bang port of 1.1M lines | Low |
+| 2 | Use Juspay's connector service for processors | Already the router's own direction; Apache-2.0; avoids 355k lines | Port connectors to C# | Medium, isolated behind one port |
+| 3 | Share the PostgreSQL schema | Merchants, keys and data keep working; no migration | Separate database with sync | High once live |
+| 4 | v1 API first | It is the default build feature of the router | v2 | Medium |
+| 5 | Stripe as the first connector, against a local stub | Supports authorise, capture, void and refund. The built-in dummy connector has no separate capture. Needs no credentials | Dummy connector | Low |
+| 6 | The baseline is the real Rust router, built from this commit | Observed behaviour beats reading code | Hand-written expectations | Low |
+| 7 | .NET 10 | Current long-term support release | .NET 8 | Low |
+| 8 | Raw Npgsql, not EF Core or Dapper | Compare-and-set updates and row locks must be explicit; the schema is owned by Diesel migrations; both alternatives rely on runtime code generation, which works against Native AOT | EF Core, Dapper | Medium |
+| 9 | Refuse unsupported request fields | Ignoring one could charge on the wrong terms | Accept and ignore | Low |
+| 10 | PRD drafted and slice started without waiting for sign-off | G asked for recommended decisions and a later review. Everything is on a branch, unmerged | Wait for sign-off | Low |
+| 11 | Performance parity is a success criterion (S7) | Owner requirement, 2026-12-26 | Functional parity only | Low |
+| 12 | Source-generated JSON; JIT or Native AOT decided by benchmark | Keeps both open at little cost | Commit to AOT now | Low |
+| 13 | Refuse to cancel a partly captured payment | Rust answers 200 and marks it `cancelled` although the money was taken (scenario `cancel-after-partial-capture`). Confirmed by G, 2026-12-26 | Copy Rust | Low, one rule |
+| 14 | Answer 409 when a payment is locked by another request | Rust answers 422 with a message about webhooks | Copy Rust | Low |
+| 15 | Create a processor customer for each payment, as Rust does | Parity. It is an extra processor call per payment, so worth questioning later | Skip it | Low |
+| 16 | Answer 503 and leave the payment confirmable when the connector service is down | Nothing has been charged at that point | Leave it `processing` | Low |
