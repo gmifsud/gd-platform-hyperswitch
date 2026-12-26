@@ -24,7 +24,7 @@ Taken on G's instruction of 2026-12-26 to "take the recommended decisions" and r
 | 10 | PRD drafted and slice started without waiting for sign-off | G asked for recommended decisions and a later review. Everything is on a branch, unmerged | Wait for sign-off | Low |
 | 11 | Performance parity is a success criterion (S7) | Owner requirement, 2026-12-26 | Functional parity only | Low |
 | 12 | Source-generated JSON; JIT or Native AOT decided by benchmark | Keeps both open at little cost | Commit to AOT now | Low |
-| 13 | Refuse to cancel a partly captured payment | Rust answers 200 and marks it `cancelled` although the money was taken (scenario `cancel-after-partial-capture`) | Copy Rust | Low, one rule |
+| 13 | Refuse to cancel a partly captured payment | Rust answers 200 and marks it `cancelled` although the money was taken (scenario `cancel-after-partial-capture`). Confirmed by G, 2026-12-26 | Copy Rust | Low, one rule |
 | 14 | Answer 409 when a payment is locked by another request | Rust answers 422 with a message about webhooks | Copy Rust | Low |
 | 15 | Create a processor customer for each payment, as Rust does | Parity. It is an extra processor call per payment, so worth questioning later | Skip it | Low |
 | 16 | Answer 503 and leave the payment confirmable when the connector service is down | Nothing has been charged at that point | Leave it `processing` | Low |

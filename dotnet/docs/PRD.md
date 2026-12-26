@@ -146,4 +146,4 @@ No absolute target is set, because figures from a shared 4-core container do not
 | The Rust router does not read `dotnet.payment_ownership`. It could still act on a payment that .NET owns | High | The routing layer in front must send each payment to its owner. That layer is not built |
 | Outgoing webhooks, events and analytics are not produced for .NET payments | High | Port or bridge the event outbox before any merchant depends on it |
 | Parity is shown on Stripe's request shape, against a stub | Medium | Run the same scenarios on a Stripe test account |
-| A partly captured payment that is cancelled becomes `cancelled` in Rust, with no call to the processor. .NET refuses instead | Medium | Owner to confirm the refusal; worth reporting upstream |
+| A partly captured payment that is cancelled becomes `cancelled` in Rust, with no call to the processor. .NET refuses instead | Medium | Refusal confirmed by the owner, 2026-12-26. Worth reporting upstream |
