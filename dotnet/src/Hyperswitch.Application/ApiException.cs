@@ -40,6 +40,8 @@ public sealed class ApiException(int status, string type, string code, string me
     public static ApiException WebhookUnreadable() => new(400, InvalidRequest, "WE_02", "Bad request body received");
     public static ApiException WebhookResourceNotFound() => new(404, InvalidRequest, "WE_04", "Webhook resource was not found");
     public static ApiException WebhookNotRead() => new(503, "api", "HE_00", "The event could not be read. Please send it again");
+    public static ApiException RustUnreachable() => new(503, "api", "HE_00", "The Rust router cannot be reached. The request was not processed");
+    public static ApiException RustOutcomeUnknown() => new(502, "api", "HE_00", "The Rust router did not answer. The request may have been processed");
     public static ApiException Internal() => new(500, "api", "HE_00", "Something went wrong");
 
     /// <summary>For anything outside the ported slice. Refusing is safer than ignoring what was asked for.</summary>

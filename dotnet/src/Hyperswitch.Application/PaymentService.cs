@@ -41,7 +41,7 @@ public sealed partial class PaymentService(
             Status = request.Confirmation is null ? IntentStatus.RequiresPaymentMethod : IntentStatus.RequiresConfirmation,
             AttemptStatus = request.Confirmation is null ? AttemptStatus.PaymentMethodAwaited : AttemptStatus.ConfirmationAwaited,
             Amount = request.Amount,
-                        Currency = request.Currency,
+            Currency = request.Currency,
             CaptureMethod = request.CaptureMethod,
             ClientSecret = Identifiers.New($"{paymentId}_secret"),
             CreatedAt = now,

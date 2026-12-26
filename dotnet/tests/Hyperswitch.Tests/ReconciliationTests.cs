@@ -76,8 +76,8 @@ public sealed partial class PaymentFlowTests
     [Fact]
     public async Task An_event_that_cannot_be_handled_is_refused_rather_than_accepted()
     {
-        _processor.Event = new(EventSubject.Unsupported, "dispute", null, null, null);
-        Assert.Equal(501, (await Assert.ThrowsAsync<ApiException>(() => _webhooks.HandleAsync(_merchant.MerchantId, Account, Delivery, default))).Status);
+        _processor.Event = new(EventSubject.Unsupported, "dispute", null, null, null, Verified: true);
+        Assert.Equal(501, (await Assert.ThrowsAsync<ApiException>(() => HandleAsync(_merchant.MerchantId, Account, Delivery, default))).Status);
     }
 
     [Fact]
@@ -150,20 +150,23 @@ public sealed partial class PaymentFlowTests
         await _refunds.CreateAsync(_merchant, new CreateRefund(null, payment.PaymentId, 1000, null, null), default);
     }
 
+    private async Task HandleAsync(string merchantId, string account, WebhookDelivery delivery, CancellationToken cancellation) =>
+        await _webhooks.ApplyAsync(await _webhooks.FindAsync(merchantId, account, delivery, cancellation), cancellation);
+
     private static WebhookDelivery Delivery => new(new Dictionary<string, string>(), []);
 
     private Task DeliverAsync(Payment payment) => DeliverAsync(payment.AttemptId, "pi_test");
 
     private async Task DeliverAsync(string attemptId, string transactionId, string account = Account)
     {
-        _processor.Event = new(EventSubject.Payment, "payment", attemptId, transactionId, null);
-        await _webhooks.HandleAsync(_merchant.MerchantId, account, Delivery, default);
+        _processor.Event = new(EventSubject.Payment, "payment", attemptId, transactionId, null, Verified: true);
+        await HandleAsync(_merchant.MerchantId, account, Delivery, default);
     }
 
     private async Task DeliverRefundAsync(Refund refund)
     {
-        _processor.Event = new(EventSubject.Refund, "refund", refund.RefundId, null, "re_test");
-        await _webhooks.HandleAsync(_merchant.MerchantId, Account, Delivery, default);
+        _processor.Event = new(EventSubject.Refund, "refund", refund.RefundId, null, "re_test", Verified: true);
+        await HandleAsync(_merchant.MerchantId, Account, Delivery, default);
     }
 
     private async Task<T> LoseAnswerAsync<T>(Func<Task<T>> call)

@@ -149,16 +149,15 @@ public sealed class ConnectorServiceGateway(CallInvoker channel, RouterOptions o
 
     public async Task<ProcessorEvent> ReadEventAsync(ConnectorAccount account, WebhookDelivery delivery, CancellationToken cancellation)
     {
-        if (string.IsNullOrEmpty(account.WebhookSecret)) throw ApiException.WebhookUnverified();
         var details = new RequestDetails { Method = Types.HttpMethod.Post, Headers = { delivery.Headers }, Body = ByteString.CopyFrom(delivery.Body) };
         try
         {
             var handled = await CallAsync("verify event", account, account.Id, call => _events.HandleEventAsync(new EventServiceHandleRequest
             {
                 RequestDetails = details,
-                WebhookSecrets = new WebhookSecrets { Secret = account.WebhookSecret },
+                WebhookSecrets = new WebhookSecrets { Secret = account.WebhookSecret ?? "" },
             }, call), cancellation);
-            if (!handled.SourceVerified) throw ApiException.WebhookUnverified();
+            var verified = handled.SourceVerified && !string.IsNullOrEmpty(account.WebhookSecret);
 
             // Only this call gives the router's own reference, and only the one above gives the processor's id of a refund.
             var parsed = await CallAsync("read event", account, account.Id, call => _events.ParseEventAsync(new EventServiceParseRequest { RequestDetails = details }, call), cancellation);
@@ -166,11 +165,11 @@ public sealed class ConnectorServiceGateway(CallInvoker channel, RouterOptions o
             return (SubjectOf(handled.EventType), parsed.Reference?.ResourceCase) switch
             {
                 (EventSubject.Payment, EventReference.ResourceOneofCase.Payment) =>
-                    new(EventSubject.Payment, type, Text(parsed.Reference.Payment.MerchantTransactionId), Text(parsed.Reference.Payment.ConnectorTransactionId), null),
+                    new(EventSubject.Payment, type, Text(parsed.Reference.Payment.MerchantTransactionId), Text(parsed.Reference.Payment.ConnectorTransactionId), null, verified),
                 (EventSubject.Refund, EventReference.ResourceOneofCase.Refund) =>
-                    new(EventSubject.Refund, type, Text(parsed.Reference.Refund.MerchantRefundId), Text(parsed.Reference.Refund.ConnectorTransactionId), Text(handled.EventContent.RefundsResponse.ConnectorRefundId)),
-                (EventSubject.None, _) => new(EventSubject.None, type, null, null, null),
-                _ => new(EventSubject.Unsupported, type, null, null, null),
+                    new(EventSubject.Refund, type, Text(parsed.Reference.Refund.MerchantRefundId), Text(parsed.Reference.Refund.ConnectorTransactionId), Text(handled.EventContent?.RefundsResponse?.ConnectorRefundId ?? ""), verified),
+                (EventSubject.None, _) => new(EventSubject.None, type, null, null, null, verified),
+                _ => new(EventSubject.Unsupported, type, null, null, null, verified),
             };
         }
         catch (ConnectorOutcomeUnknownException exception)

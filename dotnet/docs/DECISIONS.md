@@ -34,3 +34,7 @@ Taken on G's instruction of 2026-12-26 to "take the recommended decisions" and r
 | 20 | Answer 501 to events that .NET cannot handle, such as disputes | Accepting one would make Stripe drop it | Accept and ignore | Low |
 | 21 | Never fail a payment on a guess when its transaction is unknown | It could hide a charge. A person has to look | Fail it after a time limit | Low |
 | 22 | Keep the schedule of the background check in `dotnet.payment_ownership` | No change to Rust's tables, and it is saved together with the payment | Rust's `process_tracker` table, which its scheduler would also pick up | Low |
+| 23 | .NET passes to Rust what it does not own, instead of a separate proxy | Only .NET knows what it supports. A proxy would repeat its checks and add a hop to every payment | Separate proxy | Medium: Rust's payment traffic depends on .NET |
+| 24 | Create without confirm goes to Rust | It may be confirmed later in a way .NET does not support, and a payment cannot change owner | Take it and refuse the confirmation | Low |
+| 25 | Roll out merchant by merchant, in a table | Turning it off takes one statement and no restart | A percentage of traffic, a setting | Low |
+| 26 | Disputes go to Rust, also for .NET's payments (replaces 20 when a Rust router is set) | Rust accepts only signed ones and does not change the payment's status | Refuse with 501 | Low |

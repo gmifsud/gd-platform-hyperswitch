@@ -18,7 +18,7 @@ public sealed partial class PaymentFlowTests : IAsyncLifetime
     private const int Rivals = 20;
 
     private readonly NpgsqlDataSource _database =
-        NpgsqlDataSource.Create(Environment.GetEnvironmentVariable("HYPERSWITCH_TEST_DATABASE") ?? DefaultDatabase);
+        Database.Connect(Environment.GetEnvironmentVariable("HYPERSWITCH_TEST_DATABASE") ?? DefaultDatabase);
     private readonly Merchant _merchant = new(Identifiers.New("test"), "org_test", "postgres_only", "pro_test", "pk_test");
     private readonly FakeProcessor _processor = new();
     private readonly OneConnector _directory = new();
@@ -32,7 +32,7 @@ public sealed partial class PaymentFlowTests : IAsyncLifetime
         var store = new PaymentStore(_database);
         _payments = new(store, _directory, _processor, new NoLock(), TimeProvider.System, NullLogger<PaymentService>.Instance);
         _refunds = new(store, _directory, _processor, new NoLock(), TimeProvider.System, NullLogger<RefundService>.Instance);
-        _webhooks = new(store, _directory, _processor, _payments, _refunds, NullLogger<WebhookService>.Instance);
+        _webhooks = new(store, new Ownership(_database), _directory, _processor, _payments, _refunds, NullLogger<WebhookService>.Instance);
         _reconciliation = new(ChecksOfOneMerchant.Of(store, _merchant.MerchantId), _payments, _refunds, NullLogger<ReconciliationService>.Instance);
     }
 
@@ -193,7 +193,8 @@ public sealed partial class PaymentFlowTests : IAsyncLifetime
         private int _missing;
         private TaskCompletionSource _allHere = new();
 
-        public Task<Merchant?> FindByApiKeyAsync(string apiKey, CancellationToken cancellation) => throw new NotSupportedException();
+        public Task<Merchant?> FindByApiKeyAsync(string apiKey, CancellationToken cancellation) => Task.FromResult(apiKey == ApiKey ? Merchant : null);
+        public Merchant? Merchant { get; set; }
         public async Task<IReadOnlyList<ConnectorAccount>> ListCardConnectorsAsync(string merchantId, string profileId, CancellationToken cancellation)
         {
             await ArriveAsync();
@@ -230,6 +231,7 @@ public sealed partial class PaymentFlowTests : IAsyncLifetime
 
         public ConcurrentDictionary<string, int> Calls { get; } = new();
         public bool Unreachable { get; set; }
+        public Func<ApiException?>? Rejection { get; set; }
         public Action? DuringCall { get; set; }
         public Func<Task>? DuringAuthorize { get; set; }
         public AttemptStatus SyncStatus { get; set; } = AttemptStatus.Charged;
@@ -242,6 +244,7 @@ public sealed partial class PaymentFlowTests : IAsyncLifetime
         {
             if (command.CaptureMethod == CaptureMethod.Automatic) _captured = command.Amount;
             if (DuringAuthorize is not null) await DuringAuthorize();
+            if (Rejection?.Invoke() is { } rejection) throw rejection;
             return await Answer("authorize", new PaymentOutcome(command.CaptureMethod == CaptureMethod.Manual ? AttemptStatus.Authorized : AttemptStatus.Charged, "pi_test", null, null, 200));
         }
 

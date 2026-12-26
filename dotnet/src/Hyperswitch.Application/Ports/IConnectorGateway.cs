@@ -45,7 +45,7 @@ public enum EventSubject
 }
 
 /// <param name="Reference">The id that the router gave the processor: the attempt for a payment, the refund for a refund.</param>
-public sealed record ProcessorEvent(EventSubject Subject, string Type, string? Reference, string? TransactionId, string? ConnectorRefundId);
+public sealed record ProcessorEvent(EventSubject Subject, string Type, string? Reference, string? TransactionId, string? ConnectorRefundId, bool Verified);
 
 /// <summary>
 /// The call may or may not have reached the processor. The money may have moved,
@@ -67,6 +67,6 @@ public interface IConnectorGateway
     Task<RefundOutcome> RefundAsync(ConnectorAccount account, RefundCommand command, CancellationToken cancellation);
     Task<RefundOutcome> SyncRefundAsync(ConnectorAccount account, RefundSyncCommand command, CancellationToken cancellation);
 
-    /// <summary>Verifies the signature and reads the event. Throws <see cref="ApiException"/> if the signature is wrong.</summary>
+    /// <summary>Reads the event and says whether its signature is right. If it is not, nothing in it may be acted on.</summary>
     Task<ProcessorEvent> ReadEventAsync(ConnectorAccount account, WebhookDelivery delivery, CancellationToken cancellation);
 }
