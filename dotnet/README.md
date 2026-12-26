@@ -35,6 +35,9 @@ Needs the .NET 10 SDK, PostgreSQL with the router's migrations applied, Redis, a
 `Router__Database`, `Router__Redis`, `Router__ConnectorService`, `Router__PublicUrl`, `Router__MasterEncryptionKey`
 and `Router__ApiKeyHashKey` in the environment.
 
+For a production build, `dotnet publish dotnet/src/Hyperswitch.Api -c Release -r linux-x64` compiles to a native
+executable. It needs `clang`.
+
 ## Test
 
 `dotnet test dotnet/tests/Hyperswitch.Tests` needs PostgreSQL (`HYPERSWITCH_TEST_DATABASE`, local by default).

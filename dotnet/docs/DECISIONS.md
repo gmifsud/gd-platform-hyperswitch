@@ -28,3 +28,4 @@ Taken on G's instruction of 2026-12-26 to "take the recommended decisions" and r
 | 14 | Answer 409 when a payment is locked by another request | Rust answers 422 with a message about webhooks | Copy Rust | Low |
 | 15 | Create a processor customer for each payment, as Rust does | Parity. It is an extra processor call per payment, so worth questioning later | Skip it | Low |
 | 16 | Answer 503 and leave the payment confirmable when the connector service is down | Nothing has been charged at that point | Leave it `processing` | Low |
+| 17 | Publish with Native AOT | Half the memory of the JIT build (about 60 against 140 MiB) and less CPU, with the same parity result ([RESULTS.md](RESULTS.md)) | JIT | Low, one build property. Later libraries must support AOT |

@@ -129,12 +129,12 @@ credentials, .NET coding standards, a deadline. None blocks the first slice.
 Requirement from the owner, 2026-12-26: keep the performance that Rust was chosen for.
 
 **Method.** The same closed-loop load (a fixed number of callers, each waiting for its answer), machine, PostgreSQL, Redis and processor stub for both routers, one at a
-time. Both use optimised builds and PostgreSQL storage, which is the router's default
+time. Both use optimised builds (Rust with the `release-fast` profile, which omits link-time optimisation) and PostgreSQL storage, which is the router's default
 (`MerchantStorageScheme::PostgresOnly`). Redis-first storage is opt-in per merchant and would be compared separately.
 The processor stub answers immediately, so the result shows router overhead, not processor latency.
 
 **Design constraints that keep the options open.** No reflection-based data access or serialisation in the
-service, so that Native AOT remains possible. JIT or AOT is decided by measurement.
+service, so that Native AOT remains possible. The measurements chose Native AOT: see [RESULTS.md](RESULTS.md).
 
 No absolute target is set, because figures from a shared 4-core container do not predict production.
 
