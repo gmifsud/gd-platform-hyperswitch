@@ -1,0 +1,15 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Hyperswitch.Api/Hyperswitch.Api.csproj" />
+    <Project Path="src/Hyperswitch.Application/Hyperswitch.Application.csproj" />
+    <Project Path="src/Hyperswitch.Domain/Hyperswitch.Domain.csproj" />
+    <Project Path="src/Hyperswitch.Infrastructure/Hyperswitch.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Hyperswitch.Tests/Hyperswitch.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/Hyperswitch.Parity/Hyperswitch.Parity.csproj" />
+    <Project Path="tools/Hyperswitch.ProcessorStub/Hyperswitch.ProcessorStub.csproj" />
+  </Folder>
+</Solution>
