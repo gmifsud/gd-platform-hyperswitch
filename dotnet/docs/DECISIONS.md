@@ -21,7 +21,7 @@ Taken on G's instruction of 2026-12-26 to "take the recommended decisions" and r
 | 7 | .NET 10 | Current long-term support release | .NET 8 | Low |
 | 8 | Raw Npgsql, not EF Core or Dapper | Compare-and-set updates and row locks must be explicit; the schema is owned by Diesel migrations; both alternatives rely on runtime code generation, which works against Native AOT | EF Core, Dapper | Medium |
 | 9 | Refuse unsupported request fields | Ignoring one could charge on the wrong terms | Accept and ignore | Low |
-| 10 | PRD drafted and slice started without waiting for sign-off | G asked for recommended decisions and a later review. Everything is on a branch, unmerged | Wait for sign-off | Low |
+| 10 | PRD drafted and slice started without waiting for sign-off | G asked for recommended decisions and a later review. The work was on a branch and unmerged at the time. G has since merged it in PR 1 and PR 2 | Wait for sign-off | Low |
 | 11 | Performance parity is a success criterion (S7) | Owner requirement, 2026-12-26 | Functional parity only | Low |
 | 12 | Source-generated JSON; JIT or Native AOT decided by benchmark | Keeps both open at little cost | Commit to AOT now | Low |
 | 13 | Refuse to cancel a partly captured payment | Rust answers 200 and marks it `cancelled` although the money was taken (scenario `cancel-after-partial-capture`). Confirmed by G, 2026-12-26 | Copy Rust | Low, one rule |
@@ -38,3 +38,6 @@ Taken on G's instruction of 2026-12-26 to "take the recommended decisions" and r
 | 24 | Create without confirm goes to Rust | It may be confirmed later in a way .NET does not support, and a payment cannot change owner | Take it and refuse the confirmation | Low |
 | 25 | Roll out merchant by merchant, in a table | Turning it off takes one statement and no restart | A percentage of traffic, a setting | Low |
 | 26 | Disputes go to Rust, also for .NET's payments (replaces 20 when a Rust router is set) | Rust accepts only signed ones and does not change the payment's status | Refuse with 501 | Low |
+| 27 | .NET stores the signed message, and Rust's scheduler sends it | A result and its message are saved together. No second sender to run | Send from .NET. Needed once Rust is retired | Low |
+| 28 | Build the message in .NET, not in the scheduler | Built the other way first: each retry got a new `event_id`, so merchants could count a payment twice | The scheduler builds it. Kept only for the Stripe-compatible format | Low |
+| 29 | Accept about 5 seconds of delay | Webhooks are asynchronous anyway, and the interval is a scheduler setting | Send the first message at once, as Rust does | Low |

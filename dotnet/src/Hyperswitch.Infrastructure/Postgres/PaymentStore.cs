@@ -12,7 +12,7 @@ namespace Hyperswitch.Infrastructure.Postgres;
 /// Each update names the statuses it expects to replace. That check, not the Redis lock, is what stops two requests
 /// from acting on the same payment.
 /// </summary>
-public sealed class PaymentStore(NpgsqlDataSource database) : IPaymentStore
+public sealed class PaymentStore(NpgsqlDataSource database, MerchantEventWriter events) : IPaymentStore
 {
     /// <summary>What the Rust router writes in updated_by for this storage mode.</summary>
     private const string StorageScheme = "postgres_only";
@@ -192,9 +192,11 @@ public sealed class PaymentStore(NpgsqlDataSource database) : IPaymentStore
         return payment with { Refunds = refunds };
     }
 
-    public async Task<bool> TryUpdateAsync(Payment current, Payment next, CancellationToken cancellation)
+    public async Task<bool> TryUpdateAsync(Payment current, Payment next, bool announce, CancellationToken cancellation)
     {
         await using var connection = await database.OpenConnectionAsync(cancellation);
+        // Read and signed before the transaction, so that no row is locked for longer.
+        var told = announce ? await events.PrepareAsync(connection, next, cancellation) : null;
         await using var transaction = await connection.BeginTransactionAsync(cancellation);
         var failure = next.Failure;
         await using var batch = new NpgsqlBatch(connection, transaction)
@@ -213,6 +215,7 @@ public sealed class PaymentStore(NpgsqlDataSource database) : IPaymentStore
         };
         if (IntentStatus.Processing == current.Status || IntentStatus.Processing == next.Status)
             batch.BatchCommands.Add(Command(ScheduleCheck, next.PaymentId, next.MerchantId, next.Status == IntentStatus.Processing, next.ModifiedAt));
+        if (told is not null) batch.BatchCommands.Add(told);
         await batch.ExecuteNonQueryAsync(cancellation);
 
         // Both rows or neither. Disposing the transaction without a commit rolls it back.
@@ -278,6 +281,7 @@ public sealed class PaymentStore(NpgsqlDataSource database) : IPaymentStore
     public async Task<bool> TryUpdateRefundAsync(RefundStatus expected, Refund next, CancellationToken cancellation)
     {
         await using var connection = await database.OpenConnectionAsync(cancellation);
+        var told = await events.PrepareAsync(connection, next, cancellation);
         await using var transaction = await connection.BeginTransactionAsync(cancellation);
         var failure = next.Failure;
         await using var batch = new NpgsqlBatch(connection, transaction);
@@ -285,6 +289,7 @@ public sealed class PaymentStore(NpgsqlDataSource database) : IPaymentStore
             next.SentToGateway, failure?.Code, failure?.Reason ?? failure?.Message, failure is null ? null : ConnectorFailure.UnifiedCode,
             failure is null ? null : ConnectorFailure.UnifiedMessage, failure?.IssuerCode, failure?.IssuerMessage, next.ModifiedAt, StorageScheme));
         if (RefundStatus.Success == expected || RefundStatus.Success == next.Status) batch.BatchCommands.Add(Command(UpdateRefundedTotal, next.PaymentId, next.MerchantId));
+        if (told is not null) batch.BatchCommands.Add(told);
         await batch.ExecuteNonQueryAsync(cancellation);
 
         if (batch.BatchCommands[0].RecordsAffected != 1) return false;
@@ -408,10 +413,10 @@ public sealed class PaymentStore(NpgsqlDataSource database) : IPaymentStore
 
     private static string CreatedBy(string merchantId) => $"Api:{merchantId}";
 
-    private static NpgsqlParameter Json(string? json) => new() { Value = (object?)json ?? DBNull.Value, NpgsqlDbType = NpgsqlDbType.Jsonb };
+    internal static NpgsqlParameter Json(string? json) => new() { Value = (object?)json ?? DBNull.Value, NpgsqlDbType = NpgsqlDbType.Jsonb };
     private static NpgsqlParameter Nullable(long? value) => new() { Value = (object?)value ?? DBNull.Value, NpgsqlDbType = NpgsqlDbType.Bigint };
 
-    private static NpgsqlBatchCommand Command(string sql, params ReadOnlySpan<object?> values)
+    internal static NpgsqlBatchCommand Command(string sql, params ReadOnlySpan<object?> values)
     {
         var command = new NpgsqlBatchCommand(sql);
         foreach (var value in values)

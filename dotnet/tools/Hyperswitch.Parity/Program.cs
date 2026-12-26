@@ -1,5 +1,6 @@
 // parity setup  --admin URL --stub URL                     creates a merchant, API key and connector through the Rust router
 // parity record --target URL --stub URL --out FILE         runs every scenario and records what happened
+// parity record-webhooks  --target URL --out FILE         records what the merchant is told after each step
 // parity diff   --expected FILE --actual FILE              compares two recordings; exits 1 on any difference
 // parity bench  --target URL --pids N[,N]                  measures latency, throughput, CPU time and memory
 using Hyperswitch.Parity;
@@ -20,6 +21,12 @@ switch (args.FirstOrDefault())
             Option("target", "http://localhost:8080"), Option("stub", "http://localhost:12111"),
             Option("db", DefaultDatabase), await Merchant.LoadAsync(merchantFile)).RunAsync(Option("out", "recording.json"));
         return 0;
+    case "record-webhooks":
+        await new Recorder(
+            Option("target", "http://localhost:8080"), Option("stub", "http://localhost:12111"),
+            Option("db", DefaultDatabase), await Merchant.LoadAsync(merchantFile)).RunWebhooksAsync(
+                Option("out", "webhooks.json"), TimeSpan.FromSeconds(double.Parse(Option("wait", "8"))), Option("admin", "http://localhost:8080"));
+        return 0;
     case "diff":
         return Differ.Run(Option("expected", "baseline.json"), Option("actual", "recording.json"));
     case "bench":
@@ -29,6 +36,6 @@ switch (args.FirstOrDefault())
             TimeSpan.FromSeconds(double.Parse(Option("seconds", "8")))).RunAsync();
         return 0;
     default:
-        Console.Error.WriteLine("usage: parity setup|record|diff|bench [--option value]...");
+        Console.Error.WriteLine("usage: parity setup|record|record-webhooks|diff|bench [--option value]...");
         return 2;
 }

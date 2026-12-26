@@ -1,14 +1,12 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
-using Hyperswitch.Application;
-using Hyperswitch.Application.Ports;
 using Hyperswitch.Domain;
 
-namespace Hyperswitch.Api;
+namespace Hyperswitch.Application;
 
 /// <summary>
-/// Writes responses in the Rust router's shape. That router sends every field it knows, null when unset, so the fields
+/// Writes responses, and what merchants are told by webhook, in the Rust router's shape. That router sends every field it knows, null when unset, so the fields
 /// of features that are not ported are sent as null. Clients that check for a key keep working.
 /// </summary>
 public static class ResponseJson
@@ -47,7 +45,7 @@ public static class ResponseJson
 
     private static readonly string[] UnportedRefundFields = ["split_refunds", "raw_connector_response", "feature_metadata"];
 
-    public static void Write(Utf8JsonWriter json, Payment payment, Merchant merchant)
+    public static void Write(Utf8JsonWriter json, Payment payment, string? publishableKey)
     {
         json.WriteStartObject();
         json.WriteString("payment_id", payment.PaymentId);
@@ -61,7 +59,7 @@ public static class ResponseJson
         WriteNumber(json, "amount_received", payment.AmountCaptured);
         json.WriteString("currency", payment.Currency);
         json.WriteString("client_secret", payment.ClientSecret);
-        json.WriteString("sdk_authorization", SdkAuthorization(payment, merchant));
+        json.WriteString("sdk_authorization", SdkAuthorization(payment, publishableKey));
         WriteTime(json, "created", payment.CreatedAt);
         WriteTime(json, "modified_at", payment.ModifiedAt);
         WriteTime(json, "updated", payment.ModifiedAt);
@@ -210,10 +208,10 @@ public static class ResponseJson
     /// What a browser SDK needs to address the payment. Rust adds a client session id on create. It is left out here,
     /// because this router does not accept client-side calls yet.
     /// </summary>
-    private static string SdkAuthorization(Payment payment, Merchant merchant) => Convert.ToBase64String(Encoding.UTF8.GetBytes(
-        $"profile_id={payment.ProfileId},publishable_key={merchant.PublishableKey},client_secret={payment.ClientSecret},payment_id={payment.PaymentId}"));
+    private static string SdkAuthorization(Payment payment, string? publishableKey) => Convert.ToBase64String(Encoding.UTF8.GetBytes(
+        $"profile_id={payment.ProfileId},publishable_key={publishableKey},client_secret={payment.ClientSecret},payment_id={payment.PaymentId}"));
 
-    private static void WriteTime(Utf8JsonWriter json, string name, DateTime value) =>
+    public static void WriteTime(Utf8JsonWriter json, string name, DateTime value) =>
         json.WriteString(name, value.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture));
 
     private static void WriteNumber(Utf8JsonWriter json, string name, long? value)

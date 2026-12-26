@@ -14,7 +14,8 @@ public interface IPaymentStore
     /// Compare-and-set: writes <paramref name="next"/> only if both statuses are still those of <paramref name="current"/>.
     /// Returns false when another request changed the payment first.
     /// </summary>
-    Task<bool> TryUpdateAsync(Payment current, Payment next, CancellationToken cancellation);
+    /// <param name="announce">Whether to tell the merchant about the new status. The event is saved with the payment, or not at all.</param>
+    Task<bool> TryUpdateAsync(Payment current, Payment next, bool announce, CancellationToken cancellation);
 
     /// <summary>
     /// Reserves the refund while holding the intent row, so that concurrent refunds cannot together exceed what was captured.
@@ -23,7 +24,7 @@ public interface IPaymentStore
 
     Task<Refund?> FindRefundAsync(string merchantId, string refundId, CancellationToken cancellation);
 
-    /// <summary>Compare-and-set on the refund status.</summary>
+    /// <summary>Compare-and-set on the refund status. The merchant is told about the new status.</summary>
     Task<bool> TryUpdateRefundAsync(RefundStatus expected, Refund next, CancellationToken cancellation);
 
     /// <summary>Looks a payment up by what the processor knows about it. The attempt id wins, because it is known before the processor answers.</summary>

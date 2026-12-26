@@ -70,7 +70,7 @@ load balancer ── /payments, /refunds, /webhooks ──> .NET ── not ours
 
 - Payment traffic for Rust now depends on .NET. The load balancer must be able to send these addresses straight to Rust. That is safe only while .NET owns
   no unfinished payment.
-- .NET sends no webhooks to merchants yet, so a merchant that depends on them must not be rolled out.
+- Webhooks to merchants need Rust's scheduler. See [PRD-MERCHANT-WEBHOOKS.md](PRD-MERCHANT-WEBHOOKS.md).
 - Rust's Stripe-compatible API (`/vs/v1`), `/relay` and its admin tools do not pass through .NET.
 
 ## Results, 2026-12-26

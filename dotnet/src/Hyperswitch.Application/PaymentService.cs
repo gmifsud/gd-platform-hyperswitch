@@ -180,7 +180,8 @@ public sealed partial class PaymentService(
     private async Task<Payment> ClaimAsync(Payment current, Payment next, string flow, CancellationToken cancellation)
     {
         var claimed = Stamp(next);
-        return await store.TryUpdateAsync(current, claimed, cancellation)
+        // A payment that is still in flight has no result to announce. A cancellation before authorisation is final at once.
+        return await store.TryUpdateAsync(current, claimed, announce: claimed.Status != IntentStatus.Processing, cancellation)
             ? claimed
             : throw ApiException.UnexpectedState(flow, "status", "changed by another request", current.Status.ToSnakeCase());
     }
@@ -211,7 +212,7 @@ public sealed partial class PaymentService(
         };
         if (adjust is not null) next = adjust(next, outcome);
         next = WithAmounts(Stamp(next), outcome);
-        if (await store.TryUpdateAsync(claimed, next, CancellationToken.None)) return next;
+        if (await store.TryUpdateAsync(claimed, next, announce: true, CancellationToken.None)) return next;
 
         // The processor's event can arrive before its answer, and can then have recorded the same result already.
         var current = await store.FindAsync(claimed.MerchantId, claimed.PaymentId, CancellationToken.None);

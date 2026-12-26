@@ -208,7 +208,7 @@ public static class Endpoints
         await context.Response.BodyWriter.FlushAsync(context.RequestAborted);
     }
 
-    private static Action<Utf8JsonWriter> Payment(Payment payment, Merchant merchant) => json => ResponseJson.Write(json, payment, merchant);
+    private static Action<Utf8JsonWriter> Payment(Payment payment, Merchant merchant) => json => ResponseJson.Write(json, payment, merchant.PublishableKey);
     private static string Id(HttpContext context) => (string)context.Request.RouteValues["id"]!;
     private static bool ForceSync(HttpContext context) => context.Request.Query["force_sync"] == "true";
     private static T Services<T>(HttpContext context) where T : notnull => context.RequestServices.GetRequiredService<T>();

@@ -19,9 +19,10 @@ public sealed partial class PaymentFlowTests : IAsyncLifetime
 
     private readonly NpgsqlDataSource _database =
         Database.Connect(Environment.GetEnvironmentVariable("HYPERSWITCH_TEST_DATABASE") ?? DefaultDatabase);
-    private readonly Merchant _merchant = new(Identifiers.New("test"), "org_test", "postgres_only", "pro_test", "pk_test");
+    private readonly Merchant _merchant = new(Identifiers.New("test"), "org_test", "postgres_only", Identifiers.New("pro"), "pk_test");
     private readonly FakeProcessor _processor = new();
     private readonly OneConnector _directory = new();
+    private readonly PaymentStore _store;
     private readonly PaymentService _payments;
     private readonly RefundService _refunds;
     private readonly WebhookService _webhooks;
@@ -29,18 +30,19 @@ public sealed partial class PaymentFlowTests : IAsyncLifetime
 
     public PaymentFlowTests()
     {
-        var store = new PaymentStore(_database);
-        _payments = new(store, _directory, _processor, new NoLock(), TimeProvider.System, NullLogger<PaymentService>.Instance);
-        _refunds = new(store, _directory, _processor, new NoLock(), TimeProvider.System, NullLogger<RefundService>.Instance);
-        _webhooks = new(store, new Ownership(_database), _directory, _processor, _payments, _refunds, NullLogger<WebhookService>.Instance);
-        _reconciliation = new(ChecksOfOneMerchant.Of(store, _merchant.MerchantId), _payments, _refunds, NullLogger<ReconciliationService>.Instance);
+        _store = new PaymentStore(_database, new MerchantEventWriter(MasterKey));
+        _payments = new(_store, _directory, _processor, new NoLock(), TimeProvider.System, NullLogger<PaymentService>.Instance);
+        _refunds = new(_store, _directory, _processor, new NoLock(), TimeProvider.System, NullLogger<RefundService>.Instance);
+        _webhooks = new(_store, new Ownership(_database), _directory, _processor, _payments, _refunds, NullLogger<WebhookService>.Instance);
+        _reconciliation = new(ChecksOfOneMerchant.Of(_store, _merchant.MerchantId), _payments, _refunds, NullLogger<ReconciliationService>.Instance);
     }
 
     public Task InitializeAsync() => Task.CompletedTask;
 
     public async Task DisposeAsync()
     {
-        foreach (var table in new[] { "refund", "payment_attempt", "payment_intent", "dotnet.payment_ownership" })
+        await RunAsync("delete from process_tracker where tracking_data ->> 'merchant_id' = $1");
+        foreach (var table in new[] { "refund", "payment_attempt", "payment_intent", "dotnet.payment_ownership", "events", "business_profile", "merchant_key_store", "merchant_account" })
         {
             await using var command = _database.CreateCommand($"delete from {table} where merchant_id = $1");
             command.Parameters.Add(new() { Value = _merchant.MerchantId });
