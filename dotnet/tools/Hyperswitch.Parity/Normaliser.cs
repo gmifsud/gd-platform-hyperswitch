@@ -31,6 +31,9 @@ public sealed partial class Normaliser(Merchant merchant)
         ("sdk_authorization", JsonValue encoded) => Text(Encoding.UTF8.GetString(Convert.FromBase64String(encoded.ToString()))),
         // Random, and written nowhere else that could be checked against it.
         ("connector_mandate_request_reference_id", JsonValue) => "<random>",
+        ("event_id", JsonValue) => "<random>",
+        // Names such as refund_succeeded look like identifiers.
+        ("event_type", JsonValue) => value.DeepClone(),
         _ => Apply(value),
     };
 

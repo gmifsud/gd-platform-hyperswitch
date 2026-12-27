@@ -7,6 +7,7 @@ var app = WebApplication.CreateSlimBuilder(args).Build();
 var intents = new ConcurrentDictionary<string, Intent>();
 var refunds = new ConcurrentDictionary<string, JsonObject>();
 var log = new ConcurrentQueue<JsonObject>();
+var told = new ConcurrentQueue<JsonObject>();
 var sequence = 0;
 
 // A refund of this amount goes through, but the connection drops before the answer.
@@ -147,7 +148,24 @@ app.MapPost("/_fail-refund/{reference}", (string reference) =>
 });
 
 app.MapGet("/_log", () => Results.Json(new JsonArray(log.Select(entry => entry.DeepClone()).ToArray())));
-app.MapPost("/_reset", () => { log.Clear(); return Results.Ok(); });
+app.MapPost("/_reset", () => { log.Clear(); told.Clear(); return Results.Ok(); });
+
+// Stands in for the merchant's own server. The first call for each event fails if the address says so, to show that it is sent again.
+app.MapPost("/_merchant/{mode}", async (string mode, HttpRequest request) =>
+{
+    using var reader = new StreamReader(request.Body);
+    var body = await reader.ReadToEndAsync();
+    told.Enqueue(new JsonObject
+    {
+        ["body"] = body,
+        ["signature"] = request.Headers["x-webhook-signature-512"].ToString(),
+        ["headers"] = new JsonArray(request.Headers.Select(header => header.Key.ToLowerInvariant()).Order(StringComparer.Ordinal).Select(name => (JsonNode)name).ToArray()),
+    });
+    string Event(string message) => JsonNode.Parse(message)!["event_id"]!.ToString();
+    var isFirst = told.Count(call => Event(call["body"]!.ToString()) == Event(body)) == 1;
+    return mode == "fail-once" && isFirst ? Results.StatusCode(500) : Results.Ok();
+});
+app.MapGet("/_told", () => Results.Json(new JsonArray(told.Select(entry => entry.DeepClone()).ToArray())));
 
 app.MapFallback(async (HttpRequest request) =>
 {

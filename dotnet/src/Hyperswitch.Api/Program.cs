@@ -29,6 +29,7 @@ builder.Services
     .AddSingleton<IConnectionMultiplexer>(redis)
     .AddSingleton(new ApiKeyHasher(Convert.FromHexString(options.ApiKeyHashKey)))
     .AddSingleton<IMerchantDirectory, MerchantDirectory>()
+    .AddSingleton(new MerchantEventWriter(Convert.FromHexString(options.MasterEncryptionKey)))
     .AddSingleton<IPaymentStore, PaymentStore>()
     .AddSingleton<IOwnership, Ownership>()
     .AddSingleton<IPaymentLock, RedisPaymentLock>()

@@ -26,6 +26,14 @@ public static class Scenarios
     private const long LostAnswerRefund = 777;
     private const string Attempt = "{payment_id}_1";
 
+    /// <summary>One for each event that .NET can raise, and those where webhooks from the processor decide the status.</summary>
+    public static readonly HashSet<string> ThatTellTheMerchant =
+    [
+        "automatic-capture", "manual-full-capture", "manual-partial-capture", "void", "void-before-confirm", "generic-decline",
+        "partial-refunds-until-exhausted", "webhook-repeats-known-status", "webhook-captured-at-processor", "webhook-cancelled-at-processor",
+        "webhook-refund-fails-later", "webhook-after-lost-authorisation", "webhook-after-lost-refund",
+    ];
+
     public static readonly Scenario[] All =
     [
         new("automatic-capture",

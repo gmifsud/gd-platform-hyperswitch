@@ -30,6 +30,7 @@ public static class KnownDifferences
         Entry("^/cancel-after-partial-capture/steps/3-cancel$", "^400 .*cannot cancel this payment", CapturedThenCancelled),
         Entry("^/cancel-after-partial-capture/.*/status$", "^\"(partially_captured|partial_charged)\"$", CapturedThenCancelled),
 
+        Entry("^/webhook-after-lost-authorisation/3-payment_intent.succeeded/0/message/event_type$", "^\"payment_succeeded\"$", Recovered),
         Entry("^/webhook-after-lost-(manual-)?authorisation/steps/1-create$", "^200 .*\"status\":\"processing\"", UnknownOutcome),
         Entry("^/webhook-after-lost-refund/steps/2-refund-777$", "^200 .*\"status\":\"pending\"", UnknownOutcome),
         Entry("^/webhook-after-lost-(manual-)?authorisation/.*/incremental_authorization_allowed$", "^false$", UnknownOutcome),
