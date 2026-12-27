@@ -11,11 +11,34 @@ tags: [hyperswitch, dotnet, performance, results]
 
 ## Verdict
 
-- **Behaviour:** matches Rust over 24 scenarios, apart from the listed differences. Tested against a Stripe stub, never against Stripe.
+- **Behaviour:** matches Rust over 35 scenarios, apart from the listed differences, against a stub and [on a Stripe test account](#on-a-stripe-test-account).
 - **Performance:** requirement S7 is met for this slice, with a wide margin on this machine.
 - **What this does not show:** that .NET is faster than Rust. The .NET router does much less work per request, and part of
   Rust's cost is an avoidable copy (see [Why Rust costs more here](#why-rust-costs-more-here)).
 - **Recommendation:** continue flow by flow, and close the three safety gaps before adding any connector.
+
+## On a Stripe test account
+
+Run on 2026-12-27 with the native build. Both routers ran the same 35 scenarios (122 steps) against `api.stripe.com` in test mode.
+
+**Every status and amount matches, and no difference is unexplained.** The 198 accepted ones are listed with their reasons in `KnownDifferences.cs`.
+
+The first run found details that .NET dropped and the stub had never sent. All are fixed, and the stub now sends them too:
+
+| Detail | Before | Now |
+|---|---|---|
+| Card checks (CVC, address) | Missing | Saved and returned |
+| Network transaction id | Missing | Saved and returned |
+| Extended authorisation and overcapture flags | Missing | Saved and returned |
+| Issuer's decline code and advice code | Missing | Saved and returned |
+
+What this run does not show:
+
+- **Raw card numbers.** Stripe refuses them on this account. The stub sits between the router and Stripe and swaps the test card for Stripe's
+  matching test token. Everything else in the request is unchanged.
+- **Webhooks sent by Stripe.** The events are Stripe's own, read from its API, but the test tool signs and delivers them.
+- **Lost answers.** The request reaches Stripe, and the stub then drops the answer. When Stripe raises no matching event within
+  10 seconds, the current object is delivered instead.
 
 ## Performance
 
@@ -104,6 +127,6 @@ If work continues, this order closes the high-severity gaps in [PRD section 10](
 1. **Processor webhooks and recovery of unknown outcomes**, so a timed-out authorisation cannot stay `processing`.
 2. **The routing layer** that sends each payment to the router that owns it.
 3. **Outgoing webhooks and events** for payments that .NET owns.
-4. **The same 24 scenarios on a Stripe test account.** This needs test credentials.
+4. **The same scenarios on a Stripe test account.**
 
-More connectors and payment methods come after that.
+All four are done. The next step is more connectors.

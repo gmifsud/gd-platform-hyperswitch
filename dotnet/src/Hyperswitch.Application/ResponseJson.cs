@@ -21,10 +21,10 @@ public static class ResponseJson
         "allowed_payment_method_types", "manual_retry_allowed", "frm_message", "connector_metadata", "connector_response_metadata",
         "payment_link", "surcharge_details", "applied_offer", "merchant_decision", "authorization_count",
         "incremental_authorizations", "external_authentication_details", "fingerprint", "fingerprint_type", "browser_info",
-        "payment_channel", "payment_method_id", "network_transaction_id", "payment_account_reference", "network_transaction_link_id",
-        "payment_method_status", "split_payments", "frm_metadata", "extended_authorization_applied", "extended_authorization_last_applied_at",
+        "payment_channel", "payment_method_id", "payment_account_reference", "network_transaction_link_id",
+        "payment_method_status", "split_payments", "frm_metadata", "extended_authorization_last_applied_at",
         "request_extended_authorization", "capture_before", "merchant_order_reference_id", "order_tax_amount", "connector_mandate_id",
-        "is_iframe_redirection_enabled", "whole_connector_response", "enable_partial_authorization", "enable_overcapture", "is_overcapture_enabled",
+        "is_iframe_redirection_enabled", "whole_connector_response", "enable_partial_authorization", "enable_overcapture",
         "is_stored_credential", "mit_category", "billing_descriptor", "is_account_funded_transaction", "recipient_details",
         "tokenization", "partner_merchant_identifier_details", "payment_method_tokenization_details", "installment_options", "installment_data",
         "sender_payment_instrument_id", "enable_avs_check",
@@ -33,7 +33,7 @@ public static class ResponseJson
     private static readonly string[] UnportedCardFields =
     [
         "card_type", "card_subtype", "card_segment_type", "funding_source", "card_network",
-        "card_issuer", "card_issuing_country", "card_extended_bin", "payment_checks", "authentication_data",
+        "card_issuer", "card_issuing_country", "card_extended_bin", "authentication_data",
         "auth_code",
     ];
 
@@ -87,6 +87,9 @@ public static class ResponseJson
         json.WriteString("connector_customer_id", payment.ConnectorCustomerId);
         json.WriteString("reference_id", payment.Failure is null ? payment.ConnectorTransactionId : null);
         json.WriteString("cancellation_reason", payment.CancellationReason);
+        json.WriteString("network_transaction_id", payment.NetworkTransactionId);
+        WriteFlag(json, "extended_authorization_applied", payment.ExtendedAuthorizationApplied);
+        WriteFlag(json, "is_overcapture_enabled", payment.OvercaptureEnabled);
 
         json.WritePropertyName("incremental_authorization_allowed");
         if (payment.IsConfirmed) json.WriteBooleanValue(false);
@@ -153,6 +156,7 @@ public static class ResponseJson
         json.WriteString("card_exp_month", card.ExpiryMonth);
         json.WriteString("card_exp_year", card.ExpiryYear);
         json.WriteString("card_holder_name", card.HolderName);
+        WriteRaw(json, "payment_checks", card.Checks);
         WriteNulls(json, UnportedCardFields);
         json.WriteEndObject();
         json.WriteNull("billing");
@@ -217,6 +221,12 @@ public static class ResponseJson
     private static void WriteNumber(Utf8JsonWriter json, string name, long? value)
     {
         if (value is { } number) json.WriteNumber(name, number);
+        else json.WriteNull(name);
+    }
+
+    private static void WriteFlag(Utf8JsonWriter json, string name, bool? value)
+    {
+        if (value is { } flag) json.WriteBoolean(name, flag);
         else json.WriteNull(name);
     }
 

@@ -1,5 +1,6 @@
 // A local stand-in for the subset of Stripe's PaymentIntents and Refunds API that the first slice uses.
 // Both routers are pointed at it, so its request log shows what each one asked the processor to do.
+// With --stripe https://api.stripe.com it passes the calls on to a real test account instead of answering them.
 using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
 
@@ -10,10 +11,25 @@ var log = new ConcurrentQueue<JsonObject>();
 var told = new ConcurrentQueue<JsonObject>();
 var sequence = 0;
 
-// A refund of this amount goes through, but the connection drops before the answer.
-const long LostAnswerRefundAmount = 777;
+// Rust adds up refunds by the processor's id, so an id must not come back after a restart.
+var started = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+string NewId(string prefix) => $"{prefix}_stub{started}{Interlocked.Increment(ref sequence):D8}";
 
-string NewId(string prefix) => $"{prefix}_stub{Interlocked.Increment(ref sequence):D8}";
+if (app.Configuration["stripe"] is { } stripe)
+{
+    var account = new StripeTestAccount(new Uri(stripe));
+    await account.RequireTestModeAsync();
+    app.Use(async (context, next) =>
+    {
+        var path = context.Request.Path.ToString();
+        var reference = path[(path.LastIndexOf('/') + 1)..];
+        if (path.StartsWith("/v1/")) await account.ForwardAsync(context.Request, await Record(context.Request));
+        else if (path.StartsWith("/_fail-refund/")) await account.WaitForFailureAsync(reference);
+        else if (path.StartsWith("/_object/"))
+            await (await account.FindAsync(reference, context.Request.Query["type"].ToString()) is { } found ? Results.Json(found) : Results.NotFound()).ExecuteAsync(context);
+        else await next(context);
+    });
+}
 
 // The Rust router will not start unless Superposition, its configuration service, lists its experiments.
 // Its file fallback covers configuration only. An empty list means no experiments, and leaving /config
@@ -50,6 +66,8 @@ app.MapPost("/v1/payment_intents", async (HttpRequest request) =>
                 ["charge"] = intent.ChargeId,
                 ["code"] = "card_declined",
                 ["decline_code"] = decline.Code,
+                ["network_advice_code"] = decline.NetworkAdvice,
+                ["network_decline_code"] = decline.NetworkCode,
                 ["doc_url"] = "https://stripe.com/docs/error-codes/card-declined",
                 ["message"] = decline.Message,
                 ["payment_intent"] = intent.ToJson(),
@@ -64,13 +82,13 @@ app.MapPost("/v1/payment_intents", async (HttpRequest request) =>
     intent.Received = manual ? 0 : amount;
     intents[intent.Id] = intent;
     if (card == Cards.LostAnswer) request.HttpContext.Abort();
-    return Results.Json(intent.ToJson());
+    return Results.Json(intent.ToJson(Expands(request, form)));
 });
 
 app.MapGet("/v1/payment_intents/{id}", async (string id, HttpRequest request) =>
 {
-    await Record(request);
-    return intents.TryGetValue(id, out var intent) ? Results.Json(intent.ToJson()) : Missing("payment_intent", id);
+    var form = await Record(request);
+    return intents.TryGetValue(id, out var intent) ? Results.Json(intent.ToJson(Expands(request, form))) : Missing("payment_intent", id);
 });
 
 app.MapPost("/v1/payment_intents/{id}/capture", async (string id, HttpRequest request) =>
@@ -83,20 +101,20 @@ app.MapPost("/v1/payment_intents/{id}/capture", async (string id, HttpRequest re
         intent.Received = long.TryParse(form["amount_to_capture"], out var requested) ? requested : intent.Amount;
         intent.Capturable = 0;
         intent.Status = "succeeded";
-        return Results.Json(intent.ToJson());
+        return Results.Json(intent.ToJson(Expands(request, form)));
     }
 });
 
 app.MapPost("/v1/payment_intents/{id}/cancel", async (string id, HttpRequest request) =>
 {
-    await Record(request);
+    var form = await Record(request);
     if (!intents.TryGetValue(id, out var intent)) return Missing("payment_intent", id);
     lock (intent)
     {
         if (intent.Status != "requires_capture") return Unexpected($"You cannot cancel this PaymentIntent because it has a status of {intent.Status}.");
         intent.Capturable = 0;
         intent.Status = "canceled";
-        return Results.Json(intent.ToJson());
+        return Results.Json(intent.ToJson(Expands(request, form)));
     }
 });
 
@@ -123,7 +141,7 @@ app.MapPost("/v1/refunds", async (HttpRequest request) =>
             ["status"] = "succeeded",
         };
         refunds[refund["id"]!.ToString()] = refund;
-        if (amount == LostAnswerRefundAmount) request.HttpContext.Abort();
+        if (amount == Cards.LostAnswerRefundAmount) request.HttpContext.Abort();
         return Results.Json(refund);
     }
 });
@@ -180,9 +198,13 @@ async Task<IFormCollection> Record(HttpRequest request)
     var form = request.HasFormContentType ? await request.ReadFormAsync() : FormCollection.Empty;
     var fields = new JsonObject();
     foreach (var (key, value) in form.OrderBy(pair => pair.Key, StringComparer.Ordinal)) fields[key] = value.ToString();
-    log.Enqueue(new JsonObject { ["method"] = request.Method, ["path"] = request.Path.ToString(), ["form"] = fields });
+    // The Rust router reads its configuration on its own schedule, not because of a scenario.
+    if (!request.Path.StartsWithSegments("/superposition")) log.Enqueue(new JsonObject { ["method"] = request.Method, ["path"] = request.Path.ToString(), ["form"] = fields });
     return form;
 }
+
+static bool Expands(HttpRequest request, IFormCollection form) =>
+    form["expand[0]"] == "latest_charge" || request.Query["expand[0]"] == "latest_charge";
 
 static IResult Missing(string kind, string id) => Results.Json(new JsonObject
 {
@@ -202,12 +224,25 @@ static class Cards
     /// <summary>The charge goes through, but the connection drops before the answer.</summary>
     public const string LostAnswer = "4000000000003220";
 
+    /// <summary>A refund of this amount goes through, but the connection drops before the answer.</summary>
+    public const long LostAnswerRefundAmount = 777;
+
+    /// <summary>Source: docs.stripe.com/testing.</summary>
+    public static string? TokenFor(string card) => card switch
+    {
+        "4242424242424242" or LostAnswer => "tok_visa",
+        "4000000000000002" => "tok_chargeDeclined",
+        "4000000000009995" => "tok_chargeDeclinedInsufficientFunds",
+        "4000000000005126" => "tok_refundFail",
+        _ => null,
+    };
+
     public static TimeSpan? DelayFor(string card) => card == SlowSuccess ? TimeSpan.FromSeconds(5) : null;
 
-    public static (string Code, string Message)? DeclineFor(string card) => card switch
+    public static (string Code, string Message, string NetworkCode, string? NetworkAdvice)? DeclineFor(string card) => card switch
     {
-        "4000000000000002" => ("generic_decline", "Your card was declined."),
-        "4000000000009995" => ("insufficient_funds", "Your card has insufficient funds."),
+        "4000000000000002" => ("generic_decline", "Your card was declined.", "01", null),
+        "4000000000009995" => ("insufficient_funds", "Your card has insufficient funds.", "51", "02"),
         _ => null,
     };
 }
@@ -224,7 +259,7 @@ sealed class Intent(string id, long amount, string currency, string chargeId, st
     public long Received { get; set; }
     public long Refunded { get; set; }
 
-    public JsonObject ToJson() => new()
+    public JsonObject ToJson(bool withCharge = false) => new()
     {
         ["id"] = id,
         ["object"] = "payment_intent",
@@ -237,10 +272,27 @@ sealed class Intent(string id, long amount, string currency, string chargeId, st
         ["customer"] = null,
         ["description"] = null,
         ["last_payment_error"] = null,
-        ["latest_charge"] = chargeId,
+        ["latest_charge"] = withCharge ? Charge() : chargeId,
         ["metadata"] = new JsonObject { ["order_id"] = orderId },
         ["next_action"] = null,
         ["payment_method"] = "pm_stub",
         ["status"] = Status,
+    };
+    /// <summary>As much of a charge as the routers read. Values are those of Stripe's test cards.</summary>
+    private JsonObject Charge() => new()
+    {
+        ["id"] = chargeId,
+        ["object"] = "charge",
+        ["payment_method_details"] = new JsonObject
+        {
+            ["type"] = "card",
+            ["card"] = new JsonObject
+            {
+                ["checks"] = new JsonObject { ["address_line1_check"] = null, ["address_postal_code_check"] = null, ["cvc_check"] = "pass" },
+                ["extended_authorization"] = new JsonObject { ["status"] = "disabled" },
+                ["network_transaction_id"] = "831049911472118",
+                ["overcapture"] = new JsonObject { ["maximum_amount_capturable"] = amount, ["status"] = "unavailable" },
+            },
+        },
     };
 }

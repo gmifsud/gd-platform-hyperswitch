@@ -210,6 +210,7 @@ public sealed partial class PaymentService(
             AttemptStatus = outcome.Status ?? PaymentRules.WhenRejected(operation, outcome.HttpStatus, before.AttemptStatus),
             Failure = outcome.Failure,
         };
+        if (outcome.Details is { } details) next = WithDetails(next, details);
         if (adjust is not null) next = adjust(next, outcome);
         next = WithAmounts(Stamp(next), outcome);
         if (await store.TryUpdateAsync(claimed, next, announce: true, CancellationToken.None)) return next;
@@ -221,6 +222,14 @@ public sealed partial class PaymentService(
         LogLostUpdate(operation, claimed.PaymentId, next.Status.ToSnakeCase());
         throw new InvalidOperationException($"Payment {claimed.PaymentId} changed while the processor was handling its {operation}");
     }
+
+    private static Payment WithDetails(Payment payment, ChargeDetails details) => payment with
+    {
+        NetworkTransactionId = details.NetworkTransactionId ?? payment.NetworkTransactionId,
+        ExtendedAuthorizationApplied = details.ExtendedAuthorizationApplied ?? payment.ExtendedAuthorizationApplied,
+        OvercaptureEnabled = details.OvercaptureEnabled ?? payment.OvercaptureEnabled,
+        Card = payment.Card is { } card ? card with { Checks = details.CardChecks ?? card.Checks } : null,
+    };
 
     private static Payment WithAmounts(Payment payment, PaymentOutcome outcome) => payment.Status switch
     {

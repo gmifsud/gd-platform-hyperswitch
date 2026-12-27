@@ -150,6 +150,19 @@ public sealed partial class PaymentFlowTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task What_the_processor_says_about_the_charge_is_kept_when_a_later_answer_leaves_it_out()
+    {
+        _processor.Details = new ChargeDetails("network-1", """{"cvc_check": "pass"}""", false, true);
+        var payment = await _payments.CreateAsync(_merchant, Request(CaptureMethod.Manual), default);
+        _processor.Details = new ChargeDetails(null, null, null, null);
+        await _payments.CaptureAsync(_merchant, payment.PaymentId, null, default);
+
+        var read = await _payments.RetrieveAsync(_merchant, payment.PaymentId, false, default);
+        Assert.Equal(("network-1", false, true), (read.NetworkTransactionId, read.ExtendedAuthorizationApplied, read.OvercaptureEnabled));
+        Assert.Contains("pass", read.Card!.Checks);
+    }
+
+    [Fact]
     public async Task A_payment_id_can_be_used_once()
     {
         var request = Request(confirm: false) with { PaymentId = Identifiers.New("pay") };
@@ -239,6 +252,7 @@ public sealed partial class PaymentFlowTests : IAsyncLifetime
         public AttemptStatus SyncStatus { get; set; } = AttemptStatus.Charged;
         public RefundStatus RefundSyncStatus { get; set; } = RefundStatus.Success;
         public ProcessorEvent? Event { get; set; }
+        public ChargeDetails? Details { get; set; }
 
         public Task<string?> CreateCustomerAsync(ConnectorAccount account, string referenceId, CancellationToken cancellation) => Task.FromResult<string?>("cus_test");
 
@@ -247,7 +261,7 @@ public sealed partial class PaymentFlowTests : IAsyncLifetime
             if (command.CaptureMethod == CaptureMethod.Automatic) _captured = command.Amount;
             if (DuringAuthorize is not null) await DuringAuthorize();
             if (Rejection?.Invoke() is { } rejection) throw rejection;
-            return await Answer("authorize", new PaymentOutcome(command.CaptureMethod == CaptureMethod.Manual ? AttemptStatus.Authorized : AttemptStatus.Charged, "pi_test", null, null, 200));
+            return await Answer("authorize", new PaymentOutcome(command.CaptureMethod == CaptureMethod.Manual ? AttemptStatus.Authorized : AttemptStatus.Charged, "pi_test", null, null, 200, Details));
         }
 
         public Task<ProcessorEvent> ReadEventAsync(ConnectorAccount account, WebhookDelivery delivery, CancellationToken cancellation) => Task.FromResult(Event!);
@@ -255,7 +269,7 @@ public sealed partial class PaymentFlowTests : IAsyncLifetime
         public Task<PaymentOutcome> CaptureAsync(ConnectorAccount account, CaptureCommand command, CancellationToken cancellation)
         {
             _captured = command.AmountToCapture;
-            return Answer("capture", new PaymentOutcome(AttemptStatus.Charged, "pi_test", command.AmountToCapture, null, 200));
+            return Answer("capture", new PaymentOutcome(AttemptStatus.Charged, "pi_test", command.AmountToCapture, null, 200, Details));
         }
 
         public Task<PaymentOutcome> VoidAsync(ConnectorAccount account, VoidCommand command, CancellationToken cancellation) =>

@@ -32,6 +32,8 @@ public sealed partial class Normaliser(Merchant merchant)
         // Random, and written nowhere else that could be checked against it.
         ("connector_mandate_request_reference_id", JsonValue) => "<random>",
         ("event_id", JsonValue) => "<random>",
+        // Times in the processor's own format.
+        ("created" or "canceled_at", JsonValue time) when time.TryGetValue<long>(out _) => "<timestamp>",
         // Names such as refund_succeeded look like identifiers.
         ("event_type", JsonValue) => value.DeepClone(),
         _ => Apply(value),
@@ -65,6 +67,6 @@ public sealed partial class Normaliser(Merchant merchant)
     [GeneratedRegex(@"^\\x[0-9a-f]{40,}$")]
     private static partial Regex EncryptedBytes();
 
-    [GeneratedRegex(@"(?<kind>secret)_[A-Za-z0-9]{20,}|(?<kind>pay|ref|refid|refund|pi|ch|re|req|org|cus|pk_dev|client_sess)_(stub)?[A-Za-z0-9]{8,}")]
+    [GeneratedRegex(@"(?<kind>secret)_[A-Za-z0-9]{20,}|(?<kind>pay|ref|refid|refund|pi|ch|re|pm|req|org|cus|pk_dev|client_sess)_(stub)?[A-Za-z0-9]{8,}")]
     private static partial Regex Identifier();
 }

@@ -41,3 +41,6 @@ Taken on G's instruction of 2026-12-26 to "take the recommended decisions" and r
 | 27 | .NET stores the signed message, and Rust's scheduler sends it | A result and its message are saved together. No second sender to run | Send from .NET. Needed once Rust is retired | Low |
 | 28 | Build the message in .NET, not in the scheduler | Built the other way first: each retry got a new `event_id`, so merchants could count a payment twice | The scheduler builds it. Kept only for the Stripe-compatible format | Low |
 | 29 | Accept about 5 seconds of delay | Webhooks are asynchronous anyway, and the interval is a scheduler setting | Send the first message at once, as Rust does | Low |
+| 30 | On the test account, swap test cards for Stripe's test tokens in the stub | Stripe refuses raw card numbers, and the routers stay unchanged | Ask Stripe for raw card access. Still needed to test that path | Low |
+| 31 | The stub refuses to start unless Stripe says the key is in test mode | A live key would move real money | Trust the key's prefix. Not possible when a proxy adds the key | Low |
+| 32 | A later answer without charge details does not erase saved ones | Stripe leaves them out of some answers | Overwrite with null | Low |
