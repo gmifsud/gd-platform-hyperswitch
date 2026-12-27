@@ -26,7 +26,11 @@ public sealed record RefundSyncCommand(string RefundId, string TransactionId, st
 
 /// <param name="Status">Null when the processor gave no status, for example when it rejected the request.</param>
 /// <param name="HttpStatus">The processor's own HTTP status.</param>
-public sealed record PaymentOutcome(AttemptStatus? Status, string? TransactionId, long? CapturedAmount, ConnectorFailure? Failure, int HttpStatus);
+public sealed record PaymentOutcome(AttemptStatus? Status, string? TransactionId, long? CapturedAmount, ConnectorFailure? Failure, int HttpStatus, ChargeDetails? Details = null);
+
+/// <summary>What the processor says about the charge besides its status. A null says nothing, and does not replace an earlier answer.</summary>
+/// <param name="CardChecks">JSON: whether the security code and address matched.</param>
+public sealed record ChargeDetails(string? NetworkTransactionId, string? CardChecks, bool? ExtendedAuthorizationApplied, bool? OvercaptureEnabled);
 
 public sealed record RefundOutcome(RefundStatus? Status, string? ConnectorRefundId, ConnectorFailure? Failure, int HttpStatus);
 

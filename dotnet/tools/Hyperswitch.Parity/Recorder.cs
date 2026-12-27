@@ -18,7 +18,8 @@ public sealed class Recorder(string target, string stub, string database, Mercha
     private const string RefundRows = "select to_jsonb(r) from refund r where payment_id = @paymentId order by created_at";
 
     private readonly HttpClient _http = new() { BaseAddress = new Uri(target), Timeout = TimeSpan.FromSeconds(60) };
-    private readonly HttpClient _stub = new() { BaseAddress = new Uri(stub) };
+    /// <summary>Patient, because a refund that fails at the real Stripe takes minutes to do so.</summary>
+    private readonly HttpClient _stub = new() { BaseAddress = new Uri(stub), Timeout = TimeSpan.FromMinutes(6) };
 
     public async Task RunAsync(string path)
     {
@@ -151,7 +152,7 @@ public sealed class Recorder(string target, string stub, string database, Mercha
     /// <summary>Builds and signs the event as Stripe does: HMAC-SHA256 over the time, a dot and the body.</summary>
     private async Task SignAsync(HttpRequestMessage request, WebhookEvent happened)
     {
-        using var found = await _stub.GetAsync($"/_object/{happened.Reference}");
+        using var found = await _stub.GetAsync($"/_object/{happened.Reference}?type={happened.Type}");
         var subject = found.IsSuccessStatusCode
             ? JsonNode.Parse(await found.Content.ReadAsStringAsync())
             : new JsonObject { ["id"] = "pi_stub99999999", ["object"] = "payment_intent", ["amount"] = 1, ["currency"] = "usd", ["created"] = 1767225600, ["status"] = "succeeded", ["metadata"] = new JsonObject() };

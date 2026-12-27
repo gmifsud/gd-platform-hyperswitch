@@ -44,7 +44,8 @@ public sealed class PaymentStore(NpgsqlDataSource database, MerchantEventWriter 
             i.description, i.return_url, i.metadata::text, a.payment_method_type, a.payment_method_data::text,
             a.connector, a.merchant_connector_id, a.connector_transaction_id, a.amount_to_capture, i.amount_captured, a.amount_capturable,
             a.cancellation_reason, a.error_code, a.error_message, a.error_reason, a.issuer_error_code, a.issuer_error_message,
-            a.network_details ->> 'network_advice_code', i.is_payment_id_from_merchant, o.payment_id is not null
+            a.network_details ->> 'network_advice_code', i.is_payment_id_from_merchant, o.payment_id is not null,
+            a.network_transaction_id, a.extended_authorization_applied, a.is_overcapture_enabled
         from payment_intent i
         join payment_attempt a on a.attempt_id = i.active_attempt_id and a.merchant_id = i.merchant_id
         left join dotnet.payment_ownership o on o.merchant_id = i.merchant_id and o.payment_id = i.payment_id
@@ -69,7 +70,8 @@ public sealed class PaymentStore(NpgsqlDataSource database, MerchantEventWriter 
             amount_to_capture = $12, amount_capturable = $13, cancellation_reason = $14,
             error_code = $9, error_message = $15, error_reason = $16, unified_code = $17, unified_message = $18,
             issuer_error_code = $19, issuer_error_message = $20, network_details = $21, error_details = $22,
-            modified_at = $23, last_synced = $23, updated_by = $24
+            modified_at = $23, last_synced = $23, updated_by = $24,
+            network_transaction_id = $25, extended_authorization_applied = $26, is_overcapture_enabled = $27
         where attempt_id = $1 and merchant_id = $2 and status = $3::"AttemptStatus"
         """;
 
@@ -210,7 +212,7 @@ public sealed class PaymentStore(NpgsqlDataSource database, MerchantEventWriter 
                     next.PaymentMethodType, Json(CardJson.Write(next.Card)), Nullable(next.AmountToCapture), next.AmountCapturable, next.CancellationReason,
                     failure?.Message, failure?.Reason, failure is null ? null : ConnectorFailure.UnifiedCode, failure is null ? null : ConnectorFailure.UnifiedMessage,
                     failure?.IssuerCode, failure?.IssuerMessage, Json(FailureJson.NetworkDetails(failure)), Json(FailureJson.ErrorDetails(failure)),
-                    next.ModifiedAt, StorageScheme),
+                    next.ModifiedAt, StorageScheme, next.NetworkTransactionId, Nullable(next.ExtendedAuthorizationApplied), Nullable(next.OvercaptureEnabled)),
             },
         };
         if (IntentStatus.Processing == current.Status || IntentStatus.Processing == next.Status)
@@ -368,12 +370,18 @@ public sealed class PaymentStore(NpgsqlDataSource database, MerchantEventWriter 
                 ? new ConnectorFailure(code, Text(row, column++) ?? "", Text(row, column++), Text(row, column++), Text(row, column++), Text(row, column))
                 : null,
             MerchantChoseId = !row.IsDBNull(MerchantChoseIdColumn) && row.GetBoolean(MerchantChoseIdColumn),
+            NetworkTransactionId = Text(row, NetworkTransactionIdColumn),
+            ExtendedAuthorizationApplied = Flag(row, ExtendedAuthorizationColumn),
+            OvercaptureEnabled = Flag(row, OvercaptureColumn),
         };
         return payment;
     }
 
     private const int MerchantChoseIdColumn = 32;
     private const int OwnedColumn = 33;
+    private const int NetworkTransactionIdColumn = 34;
+    private const int ExtendedAuthorizationColumn = 35;
+    private const int OvercaptureColumn = 36;
 
     /// <summary>
     /// Checked before the rest of the row is read, because a payment that Rust owns can hold values this router does not know.
@@ -411,10 +419,13 @@ public sealed class PaymentStore(NpgsqlDataSource database, MerchantEventWriter 
     private static string? Text(DbDataReader row, int column) => row.IsDBNull(column) ? null : row.GetString(column);
     private static long? Number(DbDataReader row, int column) => row.IsDBNull(column) ? null : row.GetInt64(column);
 
+    private static bool? Flag(DbDataReader row, int column) => row.IsDBNull(column) ? null : row.GetBoolean(column);
+
     private static string CreatedBy(string merchantId) => $"Api:{merchantId}";
 
     internal static NpgsqlParameter Json(string? json) => new() { Value = (object?)json ?? DBNull.Value, NpgsqlDbType = NpgsqlDbType.Jsonb };
     private static NpgsqlParameter Nullable(long? value) => new() { Value = (object?)value ?? DBNull.Value, NpgsqlDbType = NpgsqlDbType.Bigint };
+    private static NpgsqlParameter Nullable(bool? value) => new() { Value = (object?)value ?? DBNull.Value, NpgsqlDbType = NpgsqlDbType.Boolean };
 
     internal static NpgsqlBatchCommand Command(string sql, params ReadOnlySpan<object?> values)
     {

@@ -44,6 +44,11 @@ public sealed record Payment
     /// <summary>The router's own "confirm" column. It records how the payment was created, not whether it is confirmed now.</summary>
     public bool ConfirmedOnCreate { get; init; }
 
+    /// <summary>The card network's own id for the charge.</summary>
+    public string? NetworkTransactionId { get; init; }
+    public bool? ExtendedAuthorizationApplied { get; init; }
+    public bool? OvercaptureEnabled { get; init; }
+
     /// <summary>Known only to the request that authorised the payment. The router does not store it.</summary>
     public string? ConnectorCustomerId { get; init; }
 
@@ -56,7 +61,8 @@ public sealed record Payment
 
 /// <summary>The card details that are safe to keep.</summary>
 /// <param name="Bin">The first six digits, which identify the issuer.</param>
-public sealed record CardSummary(string Last4, string Bin, string ExpiryMonth, string ExpiryYear, string? HolderName);
+/// <param name="Checks">JSON from the processor: whether the security code and address matched.</param>
+public sealed record CardSummary(string Last4, string Bin, string ExpiryMonth, string ExpiryYear, string? HolderName, string? Checks = null);
 
 /// <summary>Why the processor refused, as reported to the merchant.</summary>
 public sealed record ConnectorFailure(string Code, string Message, string? Reason, string? IssuerCode, string? IssuerMessage, string? NetworkAdviceCode)

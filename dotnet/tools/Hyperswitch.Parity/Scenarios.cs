@@ -23,6 +23,8 @@ public static class Scenarios
     private const string Declined = "4000000000000002";
     private const string InsufficientFunds = "4000000000009995";
     private const string LostAnswer = "4000000000003220";
+    /// <summary>At Stripe, a refund to this card succeeds and then fails.</summary>
+    private const string RefundFails = "4000000000005126";
     private const long LostAnswerRefund = 777;
     private const string Attempt = "{payment_id}_1";
 
@@ -137,7 +139,7 @@ public static class Scenarios
             Refund(LostAnswerRefund, chooseId: true), Webhook("charge.refund.updated", "{refund_id}"), GetRefund(), Get()),
 
         new("webhook-refund-fails-later",
-            Create(Payment(confirm: true, card: Visa)),
+            Create(Payment(confirm: true, card: RefundFails)),
             Refund(4000), new("fail-refund", HttpMethod.Post, "/_fail-refund/{refund_id}") { AtProcessor = true },
             Webhook("charge.refund.updated", "{refund_id}"), GetRefund(), Get()),
 

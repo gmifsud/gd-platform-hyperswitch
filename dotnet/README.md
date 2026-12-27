@@ -91,3 +91,11 @@ dotnet run -- diff --expected webhooks-baseline.json --actual /tmp/webhooks.json
 ```
 
 `diff` exits 1 on any difference that `KnownDifferences.cs` does not explain.
+
+### On a Stripe test account
+
+Start the stub with `--stripe https://api.stripe.com`, and the test key in `STRIPE_TEST_KEY`. Leave the variable out if a proxy adds the key.
+The stub forwards every call to Stripe, swaps the test cards for Stripe's test tokens, and stops at once if the key is not in test mode.
+
+Record both routers this way and compare the two files. Do not compare with `baseline.json`, which was recorded on the stub.
+Each recording takes about four minutes, because Stripe needs about two to fail a refund.

@@ -30,7 +30,18 @@ public static class FailureJson
         json.WriteStartObject("issuer_details");
         json.WriteString("code", failure.IssuerCode);
         json.WriteString("message", failure.IssuerMessage);
-        json.WriteNull("network_details");
+        if (failure.NetworkAdviceCode is { } advice)
+        {
+            json.WriteStartObject("network_details");
+            json.WriteNull("name");
+            json.WriteString("advice_code", advice);
+            json.WriteNull("advice_message");
+            json.WriteEndObject();
+        }
+        else
+        {
+            json.WriteNull("network_details");
+        }
         json.WriteEndObject();
 
         json.WriteStartObject("connector_details");

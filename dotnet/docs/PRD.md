@@ -147,5 +147,6 @@ No absolute target is set, because figures from a shared 4-core container do not
 | Rust still does not read `dotnet.payment_ownership`. Requests that reach it without passing through .NET can act on a .NET payment | Medium | The load balancer must send `/payments`, `/refunds` and `/webhooks` to .NET. See [PRD-ROUTING.md](PRD-ROUTING.md) |
 | Merchants hear about .NET payments about 5 seconds later than from Rust, and only while Rust's scheduler runs | Medium | See [PRD-MERCHANT-WEBHOOKS.md](PRD-MERCHANT-WEBHOOKS.md) |
 | Analytics events are not produced for .NET payments, so Rust's analytics dashboard does not count them | High | Port the events before any merchant depends on it |
-| Parity is shown on Stripe's request shape, against a stub | Medium | Run the same scenarios on a Stripe test account |
+| Raw card numbers were never sent to Stripe. The test account refuses them, so test tokens replaced them on the way. See [RESULTS.md](RESULTS.md#on-a-stripe-test-account) | Medium | Ask Stripe to allow raw card data on the test account, then repeat the run |
+| Stripe's events were fetched from its API and delivered locally with our own signature. Stripe has not called `/webhooks` itself | Medium | A public test address registered with Stripe |
 | A partly captured payment that is cancelled becomes `cancelled` in Rust, with no call to the processor. .NET refuses instead | Medium | Refusal confirmed by the owner, 2026-12-26. Worth reporting upstream |

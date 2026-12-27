@@ -74,7 +74,8 @@ public sealed class ConnectorServiceGateway(CallInvoker channel, RouterOptions o
         if (command.Metadata is { } metadata) request.Metadata = Secret(metadata);
 
         var response = await CallAsync("authorise", account, command.ReferenceId, call => _payments.AuthorizeAsync(request, call), cancellation);
-        return new PaymentOutcome(Convert(response.Status), Text(response.ConnectorTransactionId), response.HasCapturedAmount ? response.CapturedAmount : null, Convert(response.Error), (int)response.StatusCode);
+        return new PaymentOutcome(Convert(response.Status), Text(response.ConnectorTransactionId), response.HasCapturedAmount ? response.CapturedAmount : null, Convert(response.Error), (int)response.StatusCode,
+            Details(response.NetworkTransactionId, response.ConnectorResponse));
     }
 
     public async Task<PaymentOutcome> CaptureAsync(ConnectorAccount account, CaptureCommand command, CancellationToken cancellation)
@@ -87,7 +88,8 @@ public sealed class ConnectorServiceGateway(CallInvoker channel, RouterOptions o
             CaptureMethod = Convert(command.CaptureMethod),
             TestMode = account.TestMode,
         }, call), cancellation);
-        return new PaymentOutcome(Convert(response.Status), Text(response.ConnectorTransactionId), response.HasCapturedAmount ? response.CapturedAmount : null, Convert(response.Error), (int)response.StatusCode);
+        return new PaymentOutcome(Convert(response.Status), Text(response.ConnectorTransactionId), response.HasCapturedAmount ? response.CapturedAmount : null, Convert(response.Error), (int)response.StatusCode,
+            Details(null, response.ConnectorResponse));
     }
 
     public async Task<PaymentOutcome> VoidAsync(ConnectorAccount account, VoidCommand command, CancellationToken cancellation)
@@ -115,7 +117,8 @@ public sealed class ConnectorServiceGateway(CallInvoker channel, RouterOptions o
             CaptureMethod = Convert(command.CaptureMethod),
             TestMode = account.TestMode,
         }, call), cancellation);
-        return new PaymentOutcome(Convert(response.Status), Text(response.ConnectorTransactionId), response.HasCapturedAmount ? response.CapturedAmount : null, Convert(response.Error), (int)response.StatusCode);
+        return new PaymentOutcome(Convert(response.Status), Text(response.ConnectorTransactionId), response.HasCapturedAmount ? response.CapturedAmount : null, Convert(response.Error), (int)response.StatusCode,
+            Details(response.NetworkTransactionId, response.ConnectorResponse));
     }
 
     public async Task<RefundOutcome> RefundAsync(ConnectorAccount account, RefundCommand command, CancellationToken cancellation)
@@ -270,13 +273,19 @@ public sealed class ConnectorServiceGateway(CallInvoker channel, RouterOptions o
         _ => null,
     }, Text(response.ConnectorRefundId), Convert(response.Error), (int)response.StatusCode);
 
+    private static ChargeDetails Details(string? networkTransactionId, ConnectorResponseData? data) => new(
+        Text(networkTransactionId ?? ""),
+        data?.AdditionalPaymentMethodData?.Card is { HasPaymentChecks: true } card ? card.PaymentChecks.ToStringUtf8() : null,
+        data?.ExtendedAuthorizationResponseData is { HasExtendedAuthenticationApplied: true } extended ? extended.ExtendedAuthenticationApplied : null,
+        data is { HasIsOvercaptureEnabled: true } ? data.IsOvercaptureEnabled : null);
+
     private static ConnectorFailure? Convert(ErrorInfo? error)
     {
         if (error?.ConnectorDetails is not { } details) return null;
         var issuer = error.IssuerDetails;
         return new ConnectorFailure(
             details.Code, details.Message, details.HasReason ? details.Reason : null,
-            issuer is { HasCode: true } ? issuer.Code : null,
+            issuer?.NetworkDetails is { HasDeclineCode: true } declined ? declined.DeclineCode : null,
             issuer is { HasMessage: true } ? issuer.Message : null,
             issuer?.NetworkDetails is { HasAdviceCode: true } network ? network.AdviceCode : null);
     }
